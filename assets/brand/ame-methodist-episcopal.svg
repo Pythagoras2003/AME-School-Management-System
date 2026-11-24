@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 420" role="img" aria-labelledby="title">
+  <title id="title">African Methodist Episcopal Church emblem</title>
+  <defs>
+    <path id="left-arc" d="M 76 90 C 70 212 104 302 173 342"/>
+    <path id="right-arc" d="M 284 90 C 290 212 256 302 187 342"/>
+  </defs>
+  <path d="M28 22h304v52H28z" fill="#b51f2b"/>
+  <path d="M24 80h52v226c21 23 48 43 104 66v25C89 370 24 288 24 80z" fill="#242225"/>
+  <path d="M336 80h-52v226c-21 23-48 43-104 66v25c91-27 156-109 156-317z" fill="#087d50"/>
+  <path d="M24 80h312v8c0 173-53 267-156 310C77 355 24 261 24 88z" fill="none" stroke="#242225" stroke-width="6"/>
+  <path d="M78 83h204c-2 137-34 222-102 257C112 305 80 220 78 83z" fill="#fff" stroke="#242225" stroke-width="3"/>
+  <text x="180" y="60" text-anchor="middle" fill="#fff" font-family="Georgia,serif" font-size="25" font-weight="700" letter-spacing="7">METHODIST</text>
+  <text fill="#fff" font-family="Arial,sans-serif" font-size="19" font-weight="700" letter-spacing="5">
+    <textPath href="#left-arc" startOffset="15%">AFRICAN</textPath>
+  </text>
+  <text fill="#fff" font-family="Arial,sans-serif" font-size="18" font-weight="700" letter-spacing="3">
+    <textPath href="#right-arc" startOffset="6%">EPISCOPAL</textPath>
+  </text>
+  <path d="M168 104h24v49h49v24h-49v91h-24v-91h-49v-24h49z" fill="#222023" stroke="#222023" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M161 275h38v54h-38z" fill="#222023"/>
+  <path d="M112 256h136c7 0 11 4 11 10v6H101v-6c0-6 4-10 11-10z" fill="#f7f7f7" stroke="#4b4b4b" stroke-width="3"/>
+  <path d="M101 273h158v14H101z" fill="#d9d9d9" stroke="#4b4b4b" stroke-width="3"/>
+  <path d="M116 289c10 20 24 25 40 28v13c-10 5-15 12-15 21h56c0-9-5-16-15-21v-13c17-3 31-8 41-28z" fill="#dadada" stroke="#555" stroke-width="3"/>
+  <path d="M154 329h48v38h-48z" fill="#222023"/>
+  <path d="M162 330h32v8h-32z" fill="#f3f3f3"/>
+  <path d="M101 273c16 18 36 23 59 22h-59z" fill="#b9b9b9"/>
+</svg>

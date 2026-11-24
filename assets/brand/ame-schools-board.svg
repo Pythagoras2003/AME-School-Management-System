@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 420" role="img" aria-labelledby="title">
+  <title id="title">AME Schools Board emblem</title>
+  <path d="M52 22h256v48H52z" fill="#123d68"/>
+  <text x="180" y="54" text-anchor="middle" fill="#fff" font-family="Georgia,serif" font-size="22" font-weight="700" letter-spacing="1">AME SCHOOLS BOARD</text>
+  <path d="M48 78h264v190c0 61-33 100-132 140C81 368 48 329 48 268z" fill="#087d50" stroke="#17436a" stroke-width="8"/>
+  <path d="M58 88h244v179c0 51-28 85-122 125-94-40-122-74-122-125z" fill="none" stroke="#d6b247" stroke-width="3"/>
+  <path d="M100 121h160v113H100z" fill="#0c3f6b"/>
+  <path d="M162 135h14v30h30v14h-30v50h-14v-50h-30v-14h30z" fill="#f2f4ee"/>
+  <circle cx="232" cy="178" r="31" fill="#f0f3e7"/>
+  <path d="M207 177c7-17 16-25 28-28l8 7 11 2 4 9-9 5-2 10-13 3-7 12-11-3-7-10z" fill="#087d50"/>
+  <path d="M53 244c47 28 93 38 127 38s80-10 127-38v34c-44 25-88 38-127 38s-83-13-127-38z" fill="#143f6c"/>
+  <text x="180" y="277" text-anchor="middle" fill="#fff" font-family="Georgia,serif" font-size="21" font-style="italic" font-weight="700">Empowering Potential</text>
+  <path d="M116 324h128l-15 17h-98z" fill="#f7f8f2"/>
+  <path d="M135 345h90v11h-90z" fill="#d5b44c"/>
+  <path d="M180 321v-20" stroke="#f7f8f2" stroke-width="4"/>
+  <path d="M170 300h20l-4 14h-12z" fill="#f7f8f2"/>
+  <circle cx="112" cy="305" r="4" fill="#f3d16a"/><circle cx="248" cy="305" r="4" fill="#f3d16a"/>
+</svg>

@@ -1,0 +1,2040 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AME-SMS | Enterprise School Management Platform • Eswatini</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Leaflet.js -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <!-- Google Fonts: Inter & Plus Jakarta Sans -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+    <!-- Font Awesome 6 -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        ame: {
+                            navy: '#0A2540',
+                            navyHover: '#133456',
+                            green: '#0B5D3B',
+                            greenHover: '#0E7047',
+                            gold: '#C59B27',
+                            goldSoft: '#FEF9E7',
+                            canvas: '#F8FAFC'
+                        }
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', 'sans-serif'],
+                        heading: ['Plus Jakarta Sans', 'system-ui', 'sans-serif'],
+                    },
+                    boxShadow: {
+                        'card': '0 1px 3px 0 rgba(10, 37, 64, 0.04), 0 1px 2px -1px rgba(10, 37, 64, 0.03)',
+                        'elevated': '0 10px 25px -5px rgba(10, 37, 64, 0.08), 0 8px 10px -6px rgba(10, 37, 64, 0.04)'
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body {
+            background-color: #F8FAFC;
+            color: #0F172A;
+            font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+        }
+        .tabular-nums {
+            font-variant-numeric: tabular-nums;
+        }
+        .sidebar-scroll::-webkit-scrollbar {
+            width: 4px;
+        }
+        .sidebar-scroll::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        .sidebar-scroll::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, 0.15);
+            border-radius: 9999px;
+        }
+        #eswatini-map {
+            height: 460px;
+            width: 100%;
+            border-radius: 0.75rem;
+            z-index: 10;
+        }
+        .nav-pill-active {
+            background-color: rgba(255, 255, 255, 0.1);
+            color: #FFFFFF;
+            box-shadow: inset 3px 0 0 #C59B27;
+        }
+    </style>
+</head>
+<body class="font-sans antialiased selection:bg-ame-green selection:text-white">
+
+    <!-- Toast Notification Stack -->
+    <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2.5 pointer-events-none"></div>
+
+    <!-- ===================================================================== -->
+    <!-- MODAL 1: SCHOOL DETAIL INSPECTION DRAWER / MODAL                      -->
+    <!-- ===================================================================== -->
+    <div id="school-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+        <div class="bg-white rounded-2xl max-w-2xl w-full border border-slate-200 shadow-elevated overflow-hidden animate-fadeIn">
+            <div class="px-6 py-4 bg-ame-navy text-white flex items-center justify-between border-b border-ame-gold/40">
+                <div class="flex items-center gap-3">
+                    <div class="w-9 h-9 rounded-lg bg-ame-green flex items-center justify-center border border-ame-gold text-ame-gold">
+                        <i class="fa-solid fa-school"></i>
+                    </div>
+                    <div>
+                        <h3 id="modal-school-name" class="font-heading font-bold text-base">Institution Profile</h3>
+                        <p id="modal-school-meta" class="text-xs text-slate-300">Code • Region • Inkhundla</p>
+                    </div>
+                </div>
+                <button onclick="closeSchoolModal()" class="text-slate-300 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition">
+                    <i class="fa-solid fa-xmark text-lg"></i>
+                </button>
+            </div>
+            <div id="modal-school-body" class="p-6 space-y-5 text-xs">
+                <!-- Populated dynamically -->
+            </div>
+            <div class="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+                <button onclick="closeSchoolModal()" class="px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold text-xs hover:bg-slate-100 transition">Close Profile</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- MODAL 2: RECORD FEE / LEVY RECEIPT (AUDIT-TRAILED)                    -->
+    <!-- ===================================================================== -->
+    <div id="receipt-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+        <div class="bg-white rounded-2xl max-w-md w-full border border-slate-200 shadow-elevated overflow-hidden">
+            <div class="px-6 py-4 bg-ame-green text-white flex items-center justify-between">
+                <div>
+                    <span class="text-[10px] font-bold uppercase tracking-wider text-ame-goldSoft">Section 7.3 Financial Ledger</span>
+                    <h3 class="font-heading font-bold text-base">Record School Levy / Fee Receipt</h3>
+                </div>
+                <button onclick="closeReceiptModal()" class="text-white/80 hover:text-white p-1">
+                    <i class="fa-solid fa-xmark text-lg"></i>
+                </button>
+            </div>
+            <form onsubmit="submitLevyReceipt(event)" class="p-6 space-y-4 text-xs">
+                <div>
+                    <label class="block font-semibold text-slate-700 mb-1">Institution</label>
+                    <select id="receipt-school" class="w-full border border-slate-300 rounded-lg px-3 py-2 font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-ame-green">
+                        <!-- Populated dynamically based on role scope -->
+                    </select>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block font-semibold text-slate-700 mb-1">Amount (SZL Emalangeni)</label>
+                        <input type="number" id="receipt-amount" min="10" step="10" required placeholder="e.g. 500" class="w-full border border-slate-300 rounded-lg px-3 py-2 font-mono font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-ame-green">
+                    </div>
+                    <div>
+                        <label class="block font-semibold text-slate-700 mb-1">Payment Channel</label>
+                        <select id="receipt-channel" class="w-full border border-slate-300 rounded-lg px-3 py-2 font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-ame-green">
+                            <option value="Standard Bank EFT">Standard Bank EFT</option>
+                            <option value="MoMo / Mobile Money">MoMo / Mobile Money</option>
+                            <option value="School Bursar Receipt">School Bursar Receipt</option>
+                        </select>
+                    </div>
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-700 mb-1">Reference / Payer Description</label>
+                    <input type="text" id="receipt-ref" required placeholder="e.g. Term 3 School Levy Batch #14" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-slate-800 focus:outline-none focus:ring-2 focus:ring-ame-green">
+                </div>
+                <div class="p-3 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900 flex items-start gap-2">
+                    <i class="fa-solid fa-shield-halved text-amber-600 mt-0.5"></i>
+                    <span>This transaction is immutable once committed and will be permanently recorded in the System Audit Log.</span>
+                </div>
+                <div class="pt-2 flex justify-end gap-2">
+                    <button type="button" onclick="closeReceiptModal()" class="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50">Cancel</button>
+                    <button type="submit" class="px-4 py-2 rounded-lg bg-ame-navy text-white font-bold hover:bg-ame-navyHover shadow-xs">Commit Receipt</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- APPLICATION SHELL                                                     -->
+    <!-- ===================================================================== -->
+    <div class="flex min-h-screen">
+
+        <!-- Mobile Sidebar Overlay -->
+        <div id="sidebar-backdrop" onclick="toggleMobileSidebar()" class="fixed inset-0 bg-slate-900/50 z-30 hidden lg:hidden backdrop-blur-xs"></div>
+
+        <!-- LEFT SIDEBAR (Executive Dark Navy) -->
+        <aside id="sidebar" class="fixed lg:static inset-y-0 left-0 z-40 w-68 bg-ame-navy text-slate-300 flex flex-col transition-transform duration-200 transform -translate-x-full lg:translate-x-0 border-r border-slate-800 shrink-0" style="width: 272px;">
+            
+            <!-- Brand Identity Header -->
+            <div class="h-16 px-5 flex items-center gap-3 border-b border-white/10">
+                <div class="w-9 h-9 rounded-lg bg-white p-1 flex items-center justify-center border border-ame-gold shadow-xs shrink-0">
+                    <svg viewBox="0 0 100 110" class="w-full h-full">
+                        <path d="M10 10 H90 V55 C90 82 50 102 50 102 C50 102 10 82 10 55 Z" fill="#0B5D3B" stroke="#0A2540" stroke-width="5"/>
+                        <rect x="10" y="10" width="80" height="16" fill="#B91C1C"/>
+                        <path d="M44 32 H56 V46 H70 V58 H56 V84 H44 V58 H30 V46 H44 Z" fill="#FFFFFF"/>
+                        <path d="M35 72 L65 72 L58 84 L42 84 Z" fill="#C59B27"/>
+                    </svg>
+                </div>
+                <div class="min-w-0">
+                    <div class="flex items-center gap-1.5">
+                        <span class="font-heading font-extrabold text-white text-sm tracking-tight">AME-SMS</span>
+                        <span class="text-[10px] font-bold px-1.5 py-0.2 rounded bg-ame-gold/20 text-ame-gold border border-ame-gold/30">ESWATINI</span>
+                    </div>
+                    <p class="text-[11px] text-slate-400 truncate">18th Episcopal District Board</p>
+                </div>
+            </div>
+
+            <!-- Navigation Menu -->
+            <nav class="flex-1 overflow-y-auto sidebar-scroll py-5 px-3 space-y-6 text-[13px] font-medium">
+                
+                <!-- Group 1: OVERVIEW -->
+                <div class="space-y-1">
+                    <div class="px-3 pb-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-400/80">Overview</div>
+                    <button onclick="switchTab('dashboard')" data-tab="dashboard" class="nav-btn nav-pill-active w-full flex items-center gap-3 px-3 py-2 rounded-lg transition hover:bg-white/5 text-left">
+                        <i class="fa-solid fa-grid-2 w-4 text-center text-ame-gold"></i>
+                        <span class="fa-solid fa-chart-line w-4 text-center text-ame-gold hidden"></span>
+                        <span>Executive Dashboard</span>
+                    </button>
+                    <button onclick="switchTab('gis')" data-tab="gis" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg transition hover:bg-white/5 text-left">
+                        <div class="flex items-center gap-3">
+                            <i class="fa-solid fa-map-location-dot w-4 text-center text-emerald-400"></i>
+                            <span>GIS & Regional Map</span>
+                        </div>
+                        <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">Live</span>
+                    </button>
+                </div>
+
+                <!-- Group 2: ADMINISTRATION -->
+                <div class="space-y-1">
+                    <div class="px-3 pb-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-400/80">Administration</div>
+                    <button onclick="switchTab('schools')" data-tab="schools" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg transition hover:bg-white/5 text-left">
+                        <div class="flex items-center gap-3">
+                            <i class="fa-solid fa-school w-4 text-center text-sky-400"></i>
+                            <span>Schools Registry</span>
+                        </div>
+                        <span id="nav-school-count" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-white/10 text-white tabular-nums">8</span>
+                    </button>
+                    <button onclick="switchTab('students')" data-tab="students" class="nav-btn w-full flex items-center gap-3 px-3 py-2 rounded-lg transition hover:bg-white/5 text-left">
+                        <i class="fa-solid fa-user-graduate w-4 text-center text-indigo-400"></i>
+                        <span>Students & Enrolment</span>
+                    </button>
+                    <button onclick="switchTab('staff')" data-tab="staff" class="nav-btn w-full flex items-center gap-3 px-3 py-2 rounded-lg transition hover:bg-white/5 text-left">
+                        <i class="fa-solid fa-chalkboard-user w-4 text-center text-purple-400"></i>
+                        <span>Staff Directory</span>
+                    </button>
+                </div>
+
+                <!-- Group 3: OPERATIONS -->
+                <div class="space-y-1">
+                    <div class="px-3 pb-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-400/80">Operations</div>
+                    <!-- STRICT RBAC: Hidden when role is Secretary -->
+                    <button id="nav-finance" onclick="switchTab('finance')" data-tab="finance" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg transition hover:bg-white/5 text-left">
+                        <div class="flex items-center gap-3">
+                            <i class="fa-solid fa-coins w-4 text-center text-ame-gold"></i>
+                            <span>Finance & Levies</span>
+                        </div>
+                        <i class="fa-solid fa-lock text-[10px] text-ame-gold/80" title="Financial Role Clearance"></i>
+                    </button>
+                    <button onclick="switchTab('infrastructure')" data-tab="infrastructure" class="nav-btn w-full flex items-center gap-3 px-3 py-2 rounded-lg transition hover:bg-white/5 text-left">
+                        <i class="fa-solid fa-building-columns w-4 text-center text-teal-400"></i>
+                        <span>Infrastructure Dossier</span>
+                    </button>
+                </div>
+
+                <!-- Group 4: GOVERNANCE -->
+                <div class="space-y-1">
+                    <div class="px-3 pb-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-400/80">Governance</div>
+                    <button onclick="switchTab('reports')" data-tab="reports" class="nav-btn w-full flex items-center gap-3 px-3 py-2 rounded-lg transition hover:bg-white/5 text-left">
+                        <i class="fa-solid fa-file-chart-column w-4 text-center text-emerald-300"></i>
+                        <i class="fa-solid fa-file-lines w-4 text-center text-emerald-300 hidden"></i>
+                        <span>Reports & Analytics</span>
+                    </button>
+                    <button onclick="switchTab('documents')" data-tab="documents" class="nav-btn w-full flex items-center gap-3 px-3 py-2 rounded-lg transition hover:bg-white/5 text-left">
+                        <i class="fa-solid fa-folder-closed w-4 text-center text-amber-300"></i>
+                        <span>Document Repository</span>
+                    </button>
+                    <button onclick="switchTab('audit')" data-tab="audit" class="nav-btn w-full flex items-center gap-3 px-3 py-2 rounded-lg transition hover:bg-white/5 text-left">
+                        <i class="fa-solid fa-shield-halved w-4 text-center text-rose-400"></i>
+                        <span>Audit & Activity Logs</span>
+                    </button>
+                </div>
+            </nav>
+
+            <!-- Compact User Profile Footer -->
+            <div class="p-3.5 border-t border-white/10 bg-black/20">
+                <div class="flex items-center gap-3">
+                    <div id="user-avatar" class="w-9 h-9 rounded-full bg-ame-green border border-ame-gold text-white font-heading font-bold text-xs flex items-center justify-center shrink-0">
+                        SB
+                    </div>
+                    <div class="min-w-0 flex-1">
+                        <div id="user-display-name" class="text-xs font-bold text-white truncate">Bro. S. Baartjies</div>
+                        <div id="user-display-role" class="text-[11px] text-ame-gold truncate">System Administrator</div>
+                    </div>
+                </div>
+                <div id="sidebar-scope-pill" class="mt-2.5 px-2.5 py-1.5 rounded-md bg-white/5 border border-white/10 text-[11px] text-slate-300 flex items-center gap-2">
+                    <i class="fa-solid fa-globe text-emerald-400 text-[10px]"></i>
+                    <span class="truncate">Scope: All 8 Schools</span>
+                </div>
+            </div>
+        </aside>
+
+        <!-- MAIN WORKSPACE -->
+        <div class="flex-1 flex flex-col min-w-0">
+
+            <!-- TOP COMMAND BAR -->
+            <header class="bg-white border-b border-slate-200 sticky top-0 z-20">
+                <div class="h-16 px-4 sm:px-6 flex items-center justify-between gap-4">
+                    
+                    <!-- Left: Mobile Toggle & Breadcrumbs -->
+                    <div class="flex items-center gap-3 min-w-0">
+                        <button onclick="toggleMobileSidebar()" class="lg:hidden p-2 rounded-lg text-slate-600 hover:bg-slate-100">
+                            <i class="fa-solid fa-bars"></i>
+                        </button>
+                        <div class="flex items-center gap-2 text-xs text-slate-500 truncate">
+                            <span class="hidden sm:inline font-medium text-slate-400">AME-SMS</span>
+                            <i class="fa-solid fa-chevron-right text-[9px] hidden sm:inline text-slate-300"></i>
+                            <span id="breadcrumb-current" class="font-heading font-bold text-sm sm:text-base text-ame-navy truncate">Executive Dashboard</span>
+                        </div>
+                    </div>
+
+                    <!-- Center: Global Search Bar (Cmd+K style) -->
+                    <div class="hidden xl:flex items-center relative w-72">
+                        <i class="fa-solid fa-magnifying-glass text-slate-400 text-xs absolute left-3"></i>
+                        <input type="text" id="global-search-input" onkeyup="handleGlobalSearch(event)" placeholder="Search schools, students, staff..." class="w-full pl-8 pr-12 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-ame-green/30 focus:border-ame-green transition">
+                        <kbd class="absolute right-2.5 text-[10px] font-mono font-semibold text-slate-400 bg-white border border-slate-200 px-1.5 py-0.2 rounded">⌘K</kbd>
+                    </div>
+
+                    <!-- Right: RBAC Role & School Context Switcher -->
+                    <div class="flex items-center gap-2">
+                        <div class="flex items-center bg-slate-50 border border-slate-200 rounded-lg p-1 gap-1.5">
+                            <span class="hidden md:inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-500 pl-2">
+                                <i class="fa-solid fa-user-shield text-ame-navy"></i> Role:
+                            </span>
+                            <select id="role-switcher" onchange="handleRoleChange()" class="text-xs font-semibold bg-white border border-slate-200 text-ame-navy rounded-md px-2.5 py-1 focus:outline-none focus:ring-2 focus:ring-ame-green cursor-pointer">
+                                <option value="super_admin">System Administrator (All Schools)</option>
+                                <option value="principal">Principal (Hillside AME High)</option>
+                                <option value="bursar">Bursar (Hillside AME High)</option>
+                                <option value="secretary">Secretary (Hillside AME High - No Finance)</option>
+                            </select>
+
+                            <select id="school-switcher" onchange="handleSchoolFilterChange()" class="hidden sm:block text-xs font-semibold bg-ame-navy text-white rounded-md px-2.5 py-1 focus:outline-none focus:ring-2 focus:ring-ame-gold cursor-pointer">
+                                <option value="ALL">All Schools (8)</option>
+                                <option value="hillside_high">Hillside AME High</option>
+                                <option value="hillside_primary">Hillside AME Primary</option>
+                                <option value="hhohho_primary">Hhohho AME Primary</option>
+                                <option value="mantambe_primary">Mantambe AME Primary</option>
+                                <option value="mponono_primary">Mponono AME Primary</option>
+                                <option value="mavovokati_primary">Mavovokati AME Primary</option>
+                                <option value="latsamela_primary">Latsamela AME Primary</option>
+                                <option value="chibidze_primary">Chibidze AME Primary</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Institution Scope Lock Security Strip -->
+                <div id="scope-lock-bar" class="px-4 sm:px-6 py-1.5 bg-slate-900 text-slate-200 text-[11px] flex flex-wrap items-center justify-between gap-2 border-t border-slate-800">
+                    <div class="flex items-center gap-2">
+                        <span id="scope-lock-badge" class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-semibold">
+                            <i class="fa-solid fa-lock-open text-[10px]"></i> Global Cross-School Scope
+                        </span>
+                        <span id="scope-lock-desc" class="text-slate-300">Viewing consolidated records across Hhohho, Manzini, and Shiselweni districts.</span>
+                    </div>
+                    <div class="hidden md:flex items-center gap-3 text-slate-400 font-mono text-[10px]">
+                        <span>Hostinger Cloud Node: SZ-Mbabane</span>
+                        <span>•</span>
+                        <span>Section 5.3 Row-Level Isolation Active</span>
+                    </div>
+                </div>
+            </header>
+
+            <!-- MAIN CONTENT VIEWPORT -->
+            <main class="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto space-y-6">
+
+                <!-- ========================================================= -->
+                <!-- TAB 1: EXECUTIVE DASHBOARD                                -->
+                <!-- ========================================================= -->
+                <section id="view-dashboard" class="view-section space-y-6">
+
+                    <!-- Executive Header Card -->
+                    <div class="bg-white rounded-xl p-6 border border-slate-200 shadow-card flex flex-col md:flex-row md:items-center justify-between gap-4">
+                        <div>
+                            <div class="flex items-center gap-2 mb-1">
+                                <span class="text-[11px] font-bold uppercase tracking-wider text-ame-green">18th Episcopal District • Kingdom of Eswatini</span>
+                                <span class="text-slate-300">•</span>
+                                <span class="text-[11px] font-medium text-slate-500">Academic Year 2026</span>
+                            </div>
+                            <h1 id="dash-heading" class="font-heading text-xl sm:text-2xl font-extrabold text-ame-navy tracking-tight">
+                                AME Schools Board Consolidated Overview
+                            </h1>
+                            <p id="dash-subheading" class="text-xs sm:text-sm text-slate-500 mt-0.5">
+                                Journey of Excellence: Real-time institutional oversight, learner enrolment, and infrastructure mobilization.
+                            </p>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+                            <button onclick="switchTab('gis')" class="px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold text-xs hover:bg-slate-50 transition flex items-center gap-2">
+                                <i class="fa-solid fa-map-pin text-ame-green"></i> Open GIS Map
+                            </button>
+                            <button id="dash-primary-action" onclick="openReceiptModal()" class="px-4 py-2 rounded-lg bg-ame-navy text-white font-semibold text-xs hover:bg-ame-navyHover transition shadow-xs flex items-center gap-2">
+                                <i class="fa-solid fa-plus text-ame-gold"></i> Record Levy Receipt
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 4 EXECUTIVE KPI STAT CARDS -->
+                    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                        
+                        <!-- KPI 1: Total Enrolment -->
+                        <div class="bg-white rounded-xl p-5 border border-slate-200 shadow-card">
+                            <div class="flex items-center justify-between">
+                                <span class="text-xs font-semibold text-slate-500">Total Learner Enrolment</span>
+                                <span class="w-8 h-8 rounded-lg bg-emerald-50 text-ame-green flex items-center justify-center text-sm">
+                                    <i class="fa-solid fa-user-graduate"></i>
+                                </span>
+                            </div>
+                            <div class="mt-3 flex items-baseline justify-between">
+                                <span id="kpi-enrolment" class="font-heading text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums">3,239</span>
+                                <span class="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
+                                    <i class="fa-solid fa-arrow-up text-[9px]"></i> 2026 Roll
+                                </span>
+                            </div>
+                            <p id="kpi-enrolment-foot" class="text-xs text-slate-500 mt-2">Across 8 active AME institutions</p>
+                        </div>
+
+                        <!-- KPI 2: Active Teaching Staff -->
+                        <div class="bg-white rounded-xl p-5 border border-slate-200 shadow-card">
+                            <div class="flex items-center justify-between">
+                                <span class="text-xs font-semibold text-slate-500">Active Teaching Staff</span>
+                                <span class="w-8 h-8 rounded-lg bg-blue-50 text-ame-navy flex items-center justify-center text-sm">
+                                    <i class="fa-solid fa-chalkboard-user"></i>
+                                </span>
+                            </div>
+                            <div class="mt-3 flex items-baseline justify-between">
+                                <span id="kpi-teachers" class="font-heading text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums">145</span>
+                                <span id="kpi-ratio-badge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 tabular-nums">
+                                    28:1 Avg Ratio
+                                </span>
+                            </div>
+                            <p id="kpi-teachers-foot" class="text-xs text-slate-500 mt-2">TSC & Board-registered educators</p>
+                        </div>
+
+                        <!-- KPI 3: Infrastructure Portfolio -->
+                        <div class="bg-white rounded-xl p-5 border border-slate-200 shadow-card">
+                            <div class="flex items-center justify-between">
+                                <span class="text-xs font-semibold text-slate-500">Infrastructure Portfolio</span>
+                                <span class="w-8 h-8 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center text-sm">
+                                    <i class="fa-solid fa-building-wheat"></i>
+                                </span>
+                            </div>
+                            <div class="mt-3 flex items-baseline justify-between">
+                                <span id="kpi-infra-val" class="font-heading text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums">E9.785M</span>
+                                <span id="kpi-classrooms-badge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 tabular-nums">
+                                    79 Classrooms
+                                </span>
+                            </div>
+                            <p id="kpi-infra-foot" class="text-xs text-slate-500 mt-2">12 Admin blocks • 34 Teacher houses</p>
+                        </div>
+
+                        <!-- KPI 4: School Levy Collection (STRICTLY HIDDEN FOR SECRETARY) -->
+                        <div id="kpi-finance-card" class="bg-white rounded-xl p-5 border border-slate-200 shadow-card relative">
+                            <div class="flex items-center justify-between">
+                                <span class="text-xs font-semibold text-slate-500">School Levy Mobilization</span>
+                                <span class="w-8 h-8 rounded-lg bg-ame-goldSoft text-ame-gold flex items-center justify-center text-sm border border-ame-gold/30">
+                                    <i class="fa-solid fa-coins"></i>
+                                </span>
+                            </div>
+                            <div class="mt-3 flex items-baseline justify-between">
+                                <span id="kpi-levy-val" class="font-heading text-2xl sm:text-3xl font-extrabold text-ame-green tabular-nums">E28,810</span>
+                                <span id="kpi-levy-pct" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-ame-green tabular-nums">
+                                    82.9%
+                                </span>
+                            </div>
+                            <div class="mt-2.5">
+                                <div class="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                                    <div id="kpi-levy-bar" class="bg-ame-green h-1.5 rounded-full transition-all duration-300" style="width: 82.9%"></div>
+                                </div>
+                                <div class="flex justify-between text-[11px] text-slate-400 mt-1 tabular-nums">
+                                    <span>Collected</span>
+                                    <span id="kpi-levy-target">Target: E34,750</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ANALYTICS CHARTS ROW -->
+                    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                        
+                        <!-- Chart 1: Enrolment vs Capacity -->
+                        <div id="chart-enrolment-wrapper" class="lg:col-span-7 bg-white rounded-xl p-5 border border-slate-200 shadow-card">
+                            <div class="flex items-center justify-between mb-4">
+                                <div>
+                                    <h3 class="font-heading font-bold text-sm text-ame-navy">Enrolment vs. Classroom Capacity</h3>
+                                    <p class="text-xs text-slate-500">2026 student roll benchmarked against standard 35-learner classroom capacity</p>
+                                </div>
+                                <span class="text-[11px] font-semibold px-2.5 py-1 rounded-md bg-slate-100 text-slate-600">2026 Registry</span>
+                            </div>
+                            <div class="h-72">
+                                <canvas id="enrolmentChart"></canvas>
+                            </div>
+                        </div>
+
+                        <!-- Chart 2: School Levy Collection vs Target (HIDDEN FOR SECRETARY) -->
+                        <div id="chart-levy-wrapper" class="lg:col-span-5 bg-white rounded-xl p-5 border border-slate-200 shadow-card flex flex-col justify-between">
+                            <div>
+                                <div class="flex items-center justify-between mb-1">
+                                    <h3 class="font-heading font-bold text-sm text-ame-navy">School Levy Collection vs. Target</h3>
+                                    <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">Financial Scope</span>
+                                </div>
+                                <p class="text-xs text-slate-500 mb-4">Annual levy mobilization per institution (SZL)</p>
+                                <div class="h-60">
+                                    <canvas id="levyChart"></canvas>
+                                </div>
+                            </div>
+                            <div class="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+                                <span>100% Target Achieved:</span>
+                                <span class="font-semibold text-ame-green">Hillside High & Hhohho Primary</span>
+                            </div>
+                        </div>
+
+                        <!-- Non-Financial Academic & Compliance Card (SHOWN ONLY FOR SECRETARY) -->
+                        <div id="secretary-academic-panel" class="hidden lg:col-span-5 bg-white rounded-xl p-5 border border-slate-200 shadow-card flex flex-col justify-between">
+                            <div>
+                                <div class="flex items-center justify-between mb-2">
+                                    <h3 class="font-heading font-bold text-sm text-ame-navy">Academic & Policy Compliance</h3>
+                                    <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200">Secretary View</span>
+                                </div>
+                                <p class="text-xs text-slate-500 mb-4">National Examination Benchmarks & Board Directives</p>
+                                <div class="space-y-3">
+                                    <div class="p-3.5 rounded-lg bg-slate-50 border border-slate-200/80 flex items-center justify-between">
+                                        <div>
+                                            <div class="text-xs font-semibold text-slate-700">Junior Certificate (JC) Pass Rate</div>
+                                            <div class="text-[11px] text-slate-500">Hillside AME High School</div>
+                                        </div>
+                                        <span class="font-heading font-extrabold text-lg text-ame-green tabular-nums">96.6%</span>
+                                    </div>
+                                    <div class="p-3.5 rounded-lg bg-slate-50 border border-slate-200/80 flex items-center justify-between">
+                                        <div>
+                                            <div class="text-xs font-semibold text-slate-700">Grade 7 Primary Average Pass Rate</div>
+                                            <div class="text-[11px] text-slate-500">12.3% Distinction Rate across network</div>
+                                        </div>
+                                        <span class="font-heading font-extrabold text-lg text-ame-navy tabular-nums">85.5%</span>
+                                    </div>
+                                    <div class="p-3.5 rounded-lg bg-emerald-50/60 border border-emerald-200/80">
+                                        <div class="text-xs font-bold text-ame-green">2026 Standardized Uniform Rollout</div>
+                                        <p class="text-[11px] text-slate-600 mt-0.5">Forest Green jersey & check dress policy active across all schools.</p>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="pt-3 border-t border-slate-100 text-[11px] text-slate-400 flex items-center gap-1.5">
+                                <i class="fa-solid fa-eye-slash"></i> Financial charts & currency figures omitted per RBAC Section 6.1
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- BOTTOM ROW: QUICK INSTITUTION REGISTRY & AUDIT FEED -->
+                    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                        
+                        <!-- Quick Institution Directory -->
+                        <div class="lg:col-span-7 bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
+                            <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+                                <div>
+                                    <h3 class="font-heading font-bold text-sm text-ame-navy">Institutional Registry Snapshot</h3>
+                                    <p class="text-xs text-slate-500">Click any institution to inspect full telemetry & infrastructure profile</p>
+                                </div>
+                                <button onclick="switchTab('schools')" class="text-xs font-semibold text-ame-green hover:text-ame-greenHover">View Full Directory →</button>
+                            </div>
+                            <div class="overflow-x-auto">
+                                <table class="w-full text-left border-collapse text-xs">
+                                    <thead>
+                                        <tr class="bg-slate-50 text-slate-500 border-b border-slate-200 text-[11px] uppercase tracking-wider">
+                                            <th class="py-2.5 px-4 font-semibold">Institution</th>
+                                            <th class="py-2.5 px-4 font-semibold">Region</th>
+                                            <th class="py-2.5 px-4 font-semibold text-right">Learners</th>
+                                            <th class="py-2.5 px-4 font-semibold text-right">Ratio</th>
+                                            <th class="py-2.5 px-4 font-semibold text-right">Action</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="dashboard-quick-schools" class="divide-y divide-slate-100">
+                                        <!-- Populated via JS -->
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <!-- Live System Audit Trail Feed -->
+                        <div class="lg:col-span-5 bg-white rounded-xl border border-slate-200 shadow-card flex flex-col">
+                            <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+                                <div>
+                                    <h3 class="font-heading font-bold text-sm text-ame-navy">Recent Governance & Audit Activity</h3>
+                                    <p class="text-xs text-slate-500">Immutable accountability log (Section 7.10)</p>
+                                </div>
+                                <button onclick="switchTab('audit')" class="text-xs font-semibold text-ame-navy hover:underline">Full Log</button>
+                            </div>
+                            <div id="dashboard-audit-feed" class="p-4 space-y-3 flex-1 overflow-y-auto max-h-80">
+                                <!-- Populated via JS -->
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ========================================================= -->
+                <!-- TAB 2: SCHOOLS REGISTRY (8 Active + 3 Disputed)           -->
+                <!-- ========================================================= -->
+                <section id="view-schools" class="view-section hidden space-y-5">
+                    <div class="bg-white rounded-xl p-5 border border-slate-200 shadow-card flex flex-wrap items-center justify-between gap-4">
+                        <div>
+                            <h2 class="font-heading font-bold text-lg text-ame-navy">Central Registry of AME Schools</h2>
+                            <p class="text-xs text-slate-500">8 Active Schools (3,239 Learners) and 3 Institutions under Traditional Authority Land Negotiation.</p>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2.5">
+                            <select id="region-filter" onchange="renderSchoolsDirectory()" class="text-xs border border-slate-300 rounded-lg px-3 py-2 bg-white font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-ame-green">
+                                <option value="ALL">All Regions (Eswatini)</option>
+                                <option value="Hhohho">Hhohho Region</option>
+                                <option value="Manzini">Manzini Region</option>
+                                <option value="Shiselweni">Shiselweni Region</option>
+                                <option value="Lubombo">Lubombo Region</option>
+                            </select>
+                            <input type="text" id="school-search-input" onkeyup="renderSchoolsDirectory()" placeholder="Filter by name or Inkhundla..." class="text-xs border border-slate-300 rounded-lg px-3.5 py-2 w-56 focus:outline-none focus:ring-2 focus:ring-ame-green">
+                        </div>
+                    </div>
+
+                    <div class="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-left border-collapse text-xs">
+                                <thead>
+                                    <tr class="bg-slate-50 text-slate-600 border-b border-slate-200 text-[11px] uppercase tracking-wider">
+                                        <th class="py-3.5 px-4 font-semibold">School & Code</th>
+                                        <th class="py-3.5 px-4 font-semibold">Region / Inkhundla</th>
+                                        <th class="py-3.5 px-4 font-semibold text-right">Enrolment</th>
+                                        <th class="py-3.5 px-4 font-semibold text-right">Teachers</th>
+                                        <th class="py-3.5 px-4 font-semibold text-right">Classrooms</th>
+                                        <th class="py-3.5 px-4 font-semibold text-center">Ratio</th>
+                                        <th class="py-3.5 px-4 font-semibold">Status & Land Title</th>
+                                        <th class="py-3.5 px-4 font-semibold text-right">Inspect</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="schools-directory-body" class="divide-y divide-slate-100">
+                                    <!-- Populated via JS -->
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ========================================================= -->
+                <!-- TAB 3: STUDENTS & ENROLMENT                               -->
+                <!-- ========================================================= -->
+                <section id="view-students" class="view-section hidden space-y-5">
+                    <div class="bg-white rounded-xl p-5 border border-slate-200 shadow-card flex flex-wrap items-center justify-between gap-4">
+                        <div>
+                            <h2 class="font-heading font-bold text-lg text-ame-navy">Student Enrolment & Learner Records</h2>
+                            <p class="text-xs text-slate-500">Scoped dynamically to your active role & institutional boundary (Section 5.3 & 7.4).</p>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <select id="student-grade-filter" onchange="renderStudentsTable()" class="text-xs border border-slate-300 rounded-lg px-3 py-2 bg-white font-medium">
+                                <option value="ALL">All Grades / Forms</option>
+                                <option value="Primary">Primary (Grade 1–7)</option>
+                                <option value="High">High School (Form 1–5)</option>
+                            </select>
+                            <input type="text" id="student-search-input" onkeyup="renderStudentsTable()" placeholder="Search learner or ID..." class="text-xs border border-slate-300 rounded-lg px-3.5 py-2 focus:outline-none focus:ring-2 focus:ring-ame-green">
+                            <button onclick="exportTableCSV('students')" class="px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold text-xs hover:bg-slate-50 transition">
+                                <i class="fa-solid fa-file-csv text-ame-green mr-1"></i> Export CSV
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-left border-collapse text-xs">
+                                <thead>
+                                    <tr class="bg-slate-50 text-slate-600 border-b border-slate-200 text-[11px] uppercase tracking-wider">
+                                        <th class="py-3.5 px-4 font-semibold">Student ID</th>
+                                        <th class="py-3.5 px-4 font-semibold">Learner Full Name</th>
+                                        <th class="py-3.5 px-4 font-semibold">Institution</th>
+                                        <th class="py-3.5 px-4 font-semibold">Class / Level</th>
+                                        <th class="py-3.5 px-4 font-semibold">Guardian Contact</th>
+                                        <th class="py-3.5 px-4 font-semibold">Uniform & Status</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="students-table-body" class="divide-y divide-slate-100">
+                                    <!-- Populated via JS -->
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ========================================================= -->
+                <!-- TAB 4: STAFF DIRECTORY                                    -->
+                <!-- ========================================================= -->
+                <section id="view-staff" class="view-section hidden space-y-5">
+                    <div class="bg-white rounded-xl p-5 border border-slate-200 shadow-card flex flex-wrap items-center justify-between gap-4">
+                        <div>
+                            <h2 class="font-heading font-bold text-lg text-ame-navy">Educators & Institutional Staff Directory</h2>
+                            <p class="text-xs text-slate-500">145 Teaching Staff across Eswatini • TSC credentials, department allocations, and employment status.</p>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <input type="text" id="staff-search-input" onkeyup="renderStaffTable()" placeholder="Search educator or subject..." class="text-xs border border-slate-300 rounded-lg px-3.5 py-2 focus:outline-none focus:ring-2 focus:ring-ame-green">
+                            <button onclick="exportTableCSV('staff')" class="px-3.5 py-2 rounded-lg bg-ame-green text-white font-semibold text-xs hover:bg-ame-greenHover transition">
+                                <i class="fa-solid fa-file-csv mr-1"></i> Export Staff Roll
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-left border-collapse text-xs">
+                                <thead>
+                                    <tr class="bg-slate-50 text-slate-600 border-b border-slate-200 text-[11px] uppercase tracking-wider">
+                                        <th class="py-3.5 px-4 font-semibold">Employee ID</th>
+                                        <th class="py-3.5 px-4 font-semibold">Full Name</th>
+                                        <th class="py-3.5 px-4 font-semibold">Assigned School</th>
+                                        <th class="py-3.5 px-4 font-semibold">Role / Department</th>
+                                        <th class="py-3.5 px-4 font-semibold">Qualifications</th>
+                                        <th class="py-3.5 px-4 font-semibold">Status</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="staff-table-body" class="divide-y divide-slate-100">
+                                    <!-- Populated via JS -->
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ========================================================= -->
+                <!-- TAB 5: FINANCE & LEVIES (STRICT RBAC CLEARANCE)           -->
+                <!-- ========================================================= -->
+                <section id="view-finance" class="view-section hidden space-y-6">
+                    <div class="bg-white rounded-xl p-6 border border-slate-200 shadow-card flex flex-wrap items-center justify-between gap-4">
+                        <div>
+                            <div class="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-ame-green mb-1">
+                                <i class="fa-solid fa-lock"></i> Section 7.3 Restricted Financial Ledger
+                            </div>
+                            <h2 class="font-heading font-bold text-xl text-ame-navy">Board Income, Expenditure & School Levy Ledger</h2>
+                            <p class="text-xs text-slate-500 mt-0.5">Audited Statement figures (Jan–Oct 2025/2026) & live institutional school levy collection.</p>
+                        </div>
+                        <button onclick="openReceiptModal()" class="px-4 py-2.5 rounded-lg bg-ame-navy text-white font-bold text-xs hover:bg-ame-navyHover transition shadow-xs flex items-center gap-2">
+                            <i class="fa-solid fa-receipt text-ame-gold"></i> Record Fee / Levy Receipt
+                        </button>
+                    </div>
+
+                    <!-- 4 Financial Balance Cards -->
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-card">
+                            <span class="text-xs font-semibold text-slate-500">Total Board Income</span>
+                            <div id="fin-total-income" class="font-heading text-2xl font-extrabold text-ame-green mt-2 tabular-nums">E1,235,370</div>
+                            <p class="text-[11px] text-slate-400 mt-1">97.3% of E1,270,170 Budget</p>
+                        </div>
+                        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-card">
+                            <span class="text-xs font-semibold text-slate-500">Total Board Expenditure</span>
+                            <div class="font-heading text-2xl font-extrabold text-slate-900 mt-2 tabular-nums">E739,640</div>
+                            <p class="text-[11px] text-slate-400 mt-1">Infrastructure E495,200 • Training E82,150</p>
+                        </div>
+                        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-card">
+                            <span class="text-xs font-semibold text-slate-500">Cash at Standard Bank Mbabane</span>
+                            <div id="fin-bank-cash" class="font-heading text-2xl font-extrabold text-ame-navy mt-2 tabular-nums">E545,730</div>
+                            <p class="text-[11px] text-emerald-600 font-medium mt-1">Audited Balance Sheet Asset</p>
+                        </div>
+                        <div class="bg-white p-5 rounded-xl border border-amber-200 bg-amber-50/30 shadow-card">
+                            <span class="text-xs font-semibold text-amber-900">Earmarked RDF Funds</span>
+                            <div class="font-heading text-2xl font-extrabold text-amber-800 mt-2 tabular-nums">E303,170</div>
+                            <p class="text-[11px] text-amber-700 mt-1">Reserved: Latsamela Teacher Housing</p>
+                        </div>
+                    </div>
+
+                    <!-- School Levy Progress Table -->
+                    <div class="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
+                        <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+                            <div>
+                                <h3 class="font-heading font-bold text-sm text-ame-navy">School Levy Mobilization by Institution</h3>
+                                <p class="text-xs text-slate-500">Live progress against annual target (SZL Emalangeni)</p>
+                            </div>
+                            <span id="fin-levy-summary-pill" class="text-xs font-bold px-3 py-1 rounded-full bg-emerald-50 text-ame-green tabular-nums">
+                                Collected: E28,810 / E34,750
+                            </span>
+                        </div>
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-left border-collapse text-xs">
+                                <thead>
+                                    <tr class="bg-slate-50 text-slate-600 border-b border-slate-200 text-[11px] uppercase tracking-wider">
+                                        <th class="py-3 px-4 font-semibold">Institution</th>
+                                        <th class="py-3 px-4 font-semibold text-right">Expected (E)</th>
+                                        <th class="py-3 px-4 font-semibold text-right">Collected (E)</th>
+                                        <th class="py-3 px-4 font-semibold text-right">Outstanding (E)</th>
+                                        <th class="py-3 px-4 font-semibold w-48">Collection Progress</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="finance-levy-tbody" class="divide-y divide-slate-100">
+                                    <!-- Populated via JS -->
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ========================================================= -->
+                <!-- TAB 6: INFRASTRUCTURE DOSSIER                             -->
+                <!-- ========================================================= -->
+                <section id="view-infrastructure" class="view-section hidden space-y-6">
+                    <div class="bg-white rounded-xl p-6 border border-slate-200 shadow-card">
+                        <div class="flex flex-wrap items-center justify-between gap-4 mb-5">
+                            <div>
+                                <h2 class="font-heading font-bold text-lg text-ame-navy">Infrastructure Improvement Dossier (E9,785,000)</h2>
+                                <p class="text-xs text-slate-500">Capital investment breakdown across 79 Classrooms, 12 Admin Blocks, and 34 Teacher Houses.</p>
+                            </div>
+                            <span class="text-xs font-bold px-3 py-1.5 rounded-lg bg-ame-navy text-ame-gold">Total Portfolio: E9,785,000 (~$540k USD)</span>
+                        </div>
+
+                        <!-- Category Allocation Grid -->
+                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                            <div class="p-4 rounded-xl border border-slate-200 bg-slate-50/60">
+                                <div class="flex justify-between text-xs font-semibold text-slate-600">
+                                    <span>Classrooms & Admin</span>
+                                    <span class="text-ame-navy font-bold">39.8%</span>
+                                </div>
+                                <div class="font-heading text-xl font-extrabold text-ame-navy mt-1.5 tabular-nums">E3,890,000</div>
+                                <div class="w-full bg-slate-200 h-1.5 rounded-full mt-2"><div class="bg-ame-navy h-1.5 rounded-full" style="width: 39.8%"></div></div>
+                            </div>
+
+                            <div class="p-4 rounded-xl border border-slate-200 bg-slate-50/60">
+                                <div class="flex justify-between text-xs font-semibold text-slate-600">
+                                    <span>Laboratories & Special</span>
+                                    <span class="text-ame-green font-bold">22.0%</span>
+                                </div>
+                                <div class="font-heading text-xl font-extrabold text-ame-green mt-1.5 tabular-nums">E2,150,000</div>
+                                <div class="w-full bg-slate-200 h-1.5 rounded-full mt-2"><div class="bg-ame-green h-1.5 rounded-full" style="width: 22.0%"></div></div>
+                            </div>
+
+                            <div class="p-4 rounded-xl border border-slate-200 bg-slate-50/60">
+                                <div class="flex justify-between text-xs font-semibold text-slate-600">
+                                    <span>Sanitation & Water</span>
+                                    <span class="text-sky-700 font-bold">12.7%</span>
+                                </div>
+                                <div class="font-heading text-xl font-extrabold text-sky-800 mt-1.5 tabular-nums">E1,245,000</div>
+                                <div class="w-full bg-slate-200 h-1.5 rounded-full mt-2"><div class="bg-sky-600 h-1.5 rounded-full" style="width: 12.7%"></div></div>
+                            </div>
+
+                            <div class="p-4 rounded-xl border border-slate-200 bg-slate-50/60">
+                                <div class="flex justify-between text-xs font-semibold text-slate-600">
+                                    <span>Teacher Housing</span>
+                                    <span class="text-amber-700 font-bold">12.1%</span>
+                                </div>
+                                <div class="font-heading text-xl font-extrabold text-amber-800 mt-1.5 tabular-nums">E1,180,000</div>
+                                <div class="w-full bg-slate-200 h-1.5 rounded-full mt-2"><div class="bg-ame-gold h-1.5 rounded-full" style="width: 12.1%"></div></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Active Projects Table -->
+                    <div class="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
+                        <div class="px-5 py-4 border-b border-slate-100 font-heading font-bold text-sm text-ame-navy">
+                            Active Priority Projects & Donor Funding Status
+                        </div>
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-left border-collapse text-xs">
+                                <thead>
+                                    <tr class="bg-slate-50 text-slate-600 border-b border-slate-200 text-[11px] uppercase tracking-wider">
+                                        <th class="py-3 px-4 font-semibold">Priority</th>
+                                        <th class="py-3 px-4 font-semibold">School</th>
+                                        <th class="py-3 px-4 font-semibold">Scope of Works</th>
+                                        <th class="py-3 px-4 font-semibold text-right">Budget (E)</th>
+                                        <th class="py-3 px-4 font-semibold">Funding Partner & Status</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-slate-100">
+                                    <tr>
+                                        <td class="py-3.5 px-4 font-bold text-ame-navy">#1</td>
+                                        <td class="py-3.5 px-4 font-semibold">Mavovokati AME Primary</td>
+                                        <td class="py-3.5 px-4">Soup Kitchen Renovation (200-learner capacity) & Admin Block</td>
+                                        <td class="py-3.5 px-4 text-right font-mono font-semibold">150,250</td>
+                                        <td class="py-3.5 px-4"><span class="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">Secured • Episcopal Grant ($5k)</span></td>
+                                    </tr>
+                                    <tr>
+                                        <td class="py-3.5 px-4 font-bold text-ame-navy">#2</td>
+                                        <td class="py-3.5 px-4 font-semibold">Latsamela AME Primary</td>
+                                        <td class="py-3.5 px-4">Semi-Detached & Single Staff Houses (Solar Geysers & Rainwater)</td>
+                                        <td class="py-3.5 px-4 text-right font-mono font-semibold">303,170</td>
+                                        <td class="py-3.5 px-4"><span class="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">Secured • Rural Dev Fund</span></td>
+                                    </tr>
+                                    <tr>
+                                        <td class="py-3.5 px-4 font-bold text-ame-navy">#3</td>
+                                        <td class="py-3.5 px-4 font-semibold">Mantambe AME Primary</td>
+                                        <td class="py-3.5 px-4">Teachers Flush Toilets, 10 Pupil Latrines & RDF Semi-Detached Houses</td>
+                                        <td class="py-3.5 px-4 text-right font-mono font-semibold">400,000</td>
+                                        <td class="py-3.5 px-4"><span class="px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 font-semibold">In Construction (90%)</span></td>
+                                    </tr>
+                                    <tr>
+                                        <td class="py-3.5 px-4 font-bold text-ame-navy">#4</td>
+                                        <td class="py-3.5 px-4 font-semibold">Hillside AME High School</td>
+                                        <td class="py-3.5 px-4">Drainage System, Guard House & 8 Two-Bedroom Staff Houses</td>
+                                        <td class="py-3.5 px-4 text-right font-mono font-semibold">2,274,000</td>
+                                        <td class="py-3.5 px-4"><span class="px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-semibold">MoET / Taiwanese Embassy Review</span></td>
+                                    </tr>
+                                    <tr>
+                                        <td class="py-3.5 px-4 font-bold text-ame-navy">#5</td>
+                                        <td class="py-3.5 px-4 font-semibold">Hhohho AME Primary</td>
+                                        <td class="py-3.5 px-4">Administration Block Construction</td>
+                                        <td class="py-3.5 px-4 text-right font-mono font-semibold">1,501,926</td>
+                                        <td class="py-3.5 px-4"><span class="px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-semibold">EU First Round Approved</span></td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ========================================================= -->
+                <!-- TAB 7: GIS & REGIONAL MAP (Leaflet.js + Layer Toggles)    -->
+                <!-- ========================================================= -->
+                <section id="view-gis" class="view-section hidden space-y-5">
+                    <div class="bg-white rounded-xl p-5 border border-slate-200 shadow-card">
+                        <div class="flex flex-wrap items-center justify-between gap-4 mb-4">
+                            <div>
+                                <h2 class="font-heading font-bold text-lg text-ame-navy">Geospatial Information & Eswatini School Network</h2>
+                                <p class="text-xs text-slate-500">Interactive GPS coordinates across Hhohho, Manzini, Shiselweni, and Lubombo regions (Section 8).</p>
+                            </div>
+                            <!-- Interactive Map Layer Toggles -->
+                            <div class="flex flex-wrap items-center gap-3 bg-slate-50 px-3.5 py-2 rounded-lg border border-slate-200 text-xs">
+                                <label class="inline-flex items-center gap-1.5 cursor-pointer font-medium text-slate-700">
+                                    <input type="checkbox" id="layer-primary" checked onchange="updateMapLayers()" class="accent-ame-green rounded">
+                                    <span class="w-2.5 h-2.5 rounded-full bg-ame-green"></span> Primary (7)
+                                </label>
+                                <label class="inline-flex items-center gap-1.5 cursor-pointer font-medium text-slate-700">
+                                    <input type="checkbox" id="layer-high" checked onchange="updateMapLayers()" class="accent-ame-navy rounded">
+                                    <span class="w-2.5 h-2.5 rounded-full bg-ame-navy"></span> High School (1)
+                                </label>
+                                <label class="inline-flex items-center gap-1.5 cursor-pointer font-medium text-slate-700">
+                                    <input type="checkbox" id="layer-disputed" checked onchange="updateMapLayers()" class="accent-rose-600 rounded">
+                                    <span class="w-2.5 h-2.5 rounded-full bg-rose-600"></span> Disputed Sites (3)
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                            <div class="lg:col-span-8">
+                                <div id="eswatini-map" class="border border-slate-200 shadow-inner"></div>
+                            </div>
+                            <div class="lg:col-span-4 bg-slate-50 rounded-xl p-4 border border-slate-200 flex flex-col justify-between">
+                                <div>
+                                    <div class="flex items-center justify-between border-b border-slate-200 pb-2.5 mb-3">
+                                        <h3 class="font-heading font-bold text-xs uppercase tracking-wider text-ame-navy">
+                                            <i class="fa-solid fa-location-crosshairs text-ame-green mr-1.5"></i> Spatial Telemetry
+                                        </h3>
+                                        <span class="text-[10px] font-mono text-slate-400">WGS84</span>
+                                    </div>
+                                    <div id="map-telemetry-panel" class="space-y-3 text-xs">
+                                        <div class="p-3.5 rounded-lg bg-white border border-slate-200 text-slate-500">
+                                            Select any pin on the Kingdom of Eswatini map to inspect GPS coordinates, Inkhundla constituency, enrolment capacity, and infrastructure notes.
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="mt-4 pt-3 border-t border-slate-200 space-y-1.5 text-[11px] text-slate-500">
+                                    <div class="flex justify-between"><span>Hhohho District:</span><strong class="text-slate-700">1 Active, 1 Disputed</strong></div>
+                                    <div class="flex justify-between"><span>Manzini District:</span><strong class="text-slate-700">2 Active (Urban)</strong></div>
+                                    <div class="flex justify-between"><span>Shiselweni District:</span><strong class="text-slate-700">5 Active, 1 Disputed</strong></div>
+                                    <div class="flex justify-between"><span>Lubombo District:</span><strong class="text-slate-700">1 Disputed (Malindza)</strong></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ========================================================= -->
+                <!-- TAB 8: REPORTS & ANALYTICS                                -->
+                <!-- ========================================================= -->
+                <section id="view-reports" class="view-section hidden space-y-5">
+                    <div class="bg-white rounded-xl p-6 border border-slate-200 shadow-card">
+                        <h2 class="font-heading font-bold text-lg text-ame-navy">Institutional & Board Reporting Engine</h2>
+                        <p class="text-xs text-slate-500 mt-0.5">Export permissions are strictly governed by Section 9 institutional and financial clearance.</p>
+
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-5">
+                            <div class="p-5 rounded-xl border border-slate-200 bg-slate-50/50 flex flex-col justify-between">
+                                <div>
+                                    <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-emerald-50 text-ame-green border border-emerald-200">Section 9.1</span>
+                                    <h3 class="font-heading font-bold text-sm text-ame-navy mt-2">Institution Termly Profile</h3>
+                                    <p class="text-xs text-slate-600 mt-1">Learner roll, class ratios, educator qualifications, and facility audit for the active school scope.</p>
+                                </div>
+                                <button onclick="showToast('Generated Institution Termly Report (PDF).', 'success')" class="mt-4 w-full py-2 rounded-lg bg-ame-navy text-white text-xs font-semibold hover:bg-ame-navyHover transition">
+                                    <i class="fa-solid fa-download mr-1.5"></i> Export School Report
+                                </button>
+                            </div>
+
+                            <div id="report-consolidated-card" class="p-5 rounded-xl border border-ame-gold/60 bg-ame-goldSoft/40 flex flex-col justify-between">
+                                <div>
+                                    <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-ame-navy text-ame-gold">Section 9.2 • Super Admin</span>
+                                    <h3 class="font-heading font-bold text-sm text-ame-navy mt-2">Mid-Year Conference Consolidated Report</h3>
+                                    <p class="text-xs text-slate-600 mt-1">18th Episcopal District cross-school summary covering all 3,239 learners and E9.78M infrastructure dossier.</p>
+                                </div>
+                                <button onclick="showToast('Exported Consolidated 2026 Board Report.', 'success')" class="mt-4 w-full py-2 rounded-lg bg-ame-green text-white text-xs font-semibold hover:bg-ame-greenHover transition">
+                                    <i class="fa-solid fa-file-pdf mr-1.5"></i> Export Board Report
+                                </button>
+                            </div>
+
+                            <div id="report-financial-card" class="p-5 rounded-xl border border-slate-200 bg-slate-50/50 flex flex-col justify-between">
+                                <div>
+                                    <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">Section 9.3 • Authorised</span>
+                                    <h3 class="font-heading font-bold text-sm text-ame-navy mt-2">Income, Expenditure & Levy Ledger</h3>
+                                    <p class="text-xs text-slate-600 mt-1">Audited financial statements, Standard Bank reconciliation, and school levy collection rates.</p>
+                                </div>
+                                <button onclick="showToast('Exported Financial Audit Statement (XLSX).', 'success')" class="mt-4 w-full py-2 rounded-lg bg-ame-navy text-white text-xs font-semibold hover:bg-ame-navyHover transition">
+                                    <i class="fa-solid fa-file-excel mr-1.5"></i> Export Financial Ledger
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ========================================================= -->
+                <!-- TAB 9: DOCUMENT REPOSITORY                                -->
+                <!-- ========================================================= -->
+                <section id="view-documents" class="view-section hidden space-y-5">
+                    <div class="bg-white rounded-xl p-5 border border-slate-200 shadow-card flex flex-wrap items-center justify-between gap-4">
+                        <div>
+                            <h2 class="font-heading font-bold text-lg text-ame-navy">Controlled Document Repository</h2>
+                            <p class="text-xs text-slate-500">Board policies, uniform guidelines, and audited statements filtered by role permission (Section 7.9).</p>
+                        </div>
+                        <button onclick="showToast('Document upload queued in active school scope.', 'info')" class="px-4 py-2 rounded-lg bg-ame-green text-white text-xs font-semibold hover:bg-ame-greenHover transition">
+                            <i class="fa-solid fa-cloud-arrow-up mr-1.5"></i> Upload Document
+                        </button>
+                    </div>
+
+                    <div id="documents-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <!-- Populated via JS to enforce RBAC hiding of financial documents -->
+                    </div>
+                </section>
+
+                <!-- ========================================================= -->
+                <!-- TAB 10: AUDIT & ACTIVITY LOGS                             -->
+                <!-- ========================================================= -->
+                <section id="view-audit" class="view-section hidden space-y-5">
+                    <div class="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
+                        <div class="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <h2 class="font-heading font-bold text-base text-ame-navy">Immutable System Audit & Accountability Trail</h2>
+                                <p class="text-xs text-slate-500">Tracks all role switches, financial receipts, and institutional modifications (Section 7.10).</p>
+                            </div>
+                            <span class="text-[11px] font-mono px-2.5 py-1 rounded bg-slate-100 text-slate-600">Append-Only Storage</span>
+                        </div>
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-left border-collapse text-xs">
+                                <thead>
+                                    <tr class="bg-slate-50 text-slate-600 border-b border-slate-200 text-[11px] uppercase tracking-wider">
+                                        <th class="py-3 px-4 font-semibold">Timestamp (SAST)</th>
+                                        <th class="py-3 px-4 font-semibold">Actor & Role</th>
+                                        <th class="py-3 px-4 font-semibold">Institution Scope</th>
+                                        <th class="py-3 px-4 font-semibold">Module</th>
+                                        <th class="py-3 px-4 font-semibold">Event Details</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="audit-table-body" class="divide-y divide-slate-100">
+                                    <!-- Populated via JS -->
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+            </main>
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- JAVASCRIPT APPLICATION ENGINE                                         -->
+    <!-- ===================================================================== -->
+    <script>
+        // 1. AUTHENTIC DATASET FROM 2026 AME MID-YEAR CONFERENCE REPORT
+        const SCHOOLS = [
+            {
+                id: 'hhohho_primary',
+                code: 'AME-HH-01',
+                name: 'Hhohho AME Primary',
+                region: 'Hhohho',
+                inkhundla: 'Ntfonjeni',
+                setting: 'Rural',
+                level: 'Primary',
+                enrolment: 362,
+                teachers: 15,
+                classrooms: 17,
+                ratio: '22:1',
+                levyExpected: 3450,
+                levyCollected: 3450,
+                lat: -25.9560,
+                lng: 31.3320,
+                status: 'Active',
+                landStatus: 'Title Verification In Progress',
+                infraNote: 'Admin Block Construction proposal (E1,501,926) with EU.'
+            },
+            {
+                id: 'hillside_primary',
+                code: 'AME-MZ-01',
+                name: 'Hillside AME Primary',
+                region: 'Manzini',
+                inkhundla: 'Manzini North',
+                setting: 'Urban / Peri-urban',
+                level: 'Primary',
+                enrolment: 1046,
+                teachers: 30,
+                classrooms: 20,
+                ratio: '38:1',
+                levyExpected: 11060,
+                levyCollected: 10060,
+                lat: -26.4890,
+                lng: 31.3800,
+                status: 'Active',
+                landStatus: 'Title Verification In Progress',
+                infraNote: 'Levelling, paving, drainage & Computer Lab scoping (E500,000).'
+            },
+            {
+                id: 'hillside_high',
+                code: 'AME-MZ-02',
+                name: 'Hillside AME High School',
+                region: 'Manzini',
+                inkhundla: 'Manzini North',
+                setting: 'Urban / Peri-urban',
+                level: 'High',
+                enrolment: 914,
+                teachers: 49,
+                classrooms: 23,
+                ratio: '19:1',
+                levyExpected: 9240,
+                levyCollected: 9240,
+                lat: -26.4945,
+                lng: 31.3865,
+                status: 'Active',
+                landStatus: 'Title Verification In Progress',
+                infraNote: '96.6% JC Pass Rate. 8 Two-Bedroom Staff Houses (MoET) & Drainage.'
+            },
+            {
+                id: 'chibidze_primary',
+                code: 'AME-SH-01',
+                name: 'Chibidze AME Primary',
+                region: 'Shiselweni',
+                inkhundla: 'Shiselweni I',
+                setting: 'Rural',
+                level: 'Primary',
+                enrolment: 87,
+                teachers: 9,
+                classrooms: 7,
+                ratio: '11:1',
+                levyExpected: 1020,
+                levyCollected: 0,
+                lat: -27.1120,
+                lng: 31.2150,
+                status: 'Active',
+                landStatus: 'Boundary Survey Scheduled',
+                infraNote: 'Perimeter fencing & garden irrigation proposal (E518,074).'
+            },
+            {
+                id: 'latsamela_primary',
+                code: 'AME-SH-02',
+                name: 'Latsamela AME Primary',
+                region: 'Shiselweni',
+                inkhundla: 'Hosea',
+                setting: 'Remote Rural',
+                level: 'Primary',
+                enrolment: 104,
+                teachers: 9,
+                classrooms: 9,
+                ratio: '14:1',
+                levyExpected: 1150,
+                levyCollected: 1000,
+                lat: -27.2450,
+                lng: 31.4820,
+                status: 'Active',
+                landStatus: 'Title Verification In Progress',
+                infraNote: 'RDF E303,170 secured for teacher housing with solar geysers.'
+            },
+            {
+                id: 'mantambe_primary',
+                code: 'AME-SH-03',
+                name: 'Mantambe AME Primary',
+                region: 'Shiselweni',
+                inkhundla: 'Mtsambama',
+                setting: 'Rural',
+                level: 'Primary',
+                enrolment: 349,
+                teachers: 12,
+                classrooms: 13,
+                ratio: '28:1',
+                levyExpected: 3600,
+                levyCollected: 3300,
+                lat: -26.9850,
+                lng: 31.2680,
+                status: 'Active',
+                landStatus: 'Title Verification In Progress',
+                infraNote: 'Teachers flush toilets & 10 pupil pit latrines nearing completion.'
+            },
+            {
+                id: 'mavovokati_primary',
+                code: 'AME-SH-04',
+                name: 'Mavovokati AME Primary',
+                region: 'Shiselweni',
+                inkhundla: 'Gege',
+                setting: 'Rural',
+                level: 'Primary',
+                enrolment: 159,
+                teachers: 9,
+                classrooms: 7,
+                ratio: '16:1',
+                levyExpected: 1550,
+                levyCollected: 600,
+                lat: -26.9620,
+                lng: 31.0250,
+                status: 'Active',
+                landStatus: 'Title Verification In Progress',
+                infraNote: 'Soup Kitchen renovation (200-learner capacity) funded by Episcopal Grant.'
+            },
+            {
+                id: 'mponono_primary',
+                code: 'AME-SH-05',
+                name: 'Mponono AME Primary',
+                region: 'Shiselweni',
+                inkhundla: 'Ngudzeni',
+                setting: 'Rural',
+                level: 'Primary',
+                enrolment: 218,
+                teachers: 12,
+                classrooms: 10,
+                ratio: '26:1',
+                levyExpected: 3680,
+                levyCollected: 1160,
+                lat: -27.0340,
+                lng: 31.5640,
+                status: 'Active',
+                landStatus: 'Title Verification In Progress',
+                infraNote: 'RDF teacher houses construction & Consumer Science Lab.'
+            }
+        ];
+
+        const DISPUTED_SCHOOLS = [
+            {
+                id: 'mantambe_high',
+                code: 'AME-SH-06*',
+                name: 'Mantambe AME High School',
+                region: 'Shiselweni',
+                inkhundla: 'Mtsambama',
+                setting: 'Rural',
+                level: 'High',
+                enrolment: 0,
+                teachers: 0,
+                classrooms: 0,
+                ratio: 'N/A',
+                lat: -26.9910,
+                lng: 31.2740,
+                status: 'Disputed',
+                landStatus: 'Under Traditional Authority Negotiation',
+                infraNote: 'Teacher housing construction pending administrative & land resolution.'
+            },
+            {
+                id: 'malindza_primary',
+                code: 'AME-LB-01*',
+                name: 'Malindza AME Primary',
+                region: 'Lubombo',
+                inkhundla: 'Dvokodvweni',
+                setting: 'Rural',
+                level: 'Primary',
+                enrolment: 0,
+                teachers: 0,
+                classrooms: 0,
+                ratio: 'N/A',
+                lat: -26.3650,
+                lng: 31.7820,
+                status: 'Disputed',
+                landStatus: 'Under Traditional Authority Negotiation',
+                infraNote: 'Classroom painting & demarcation pending ownership dialogue.'
+            },
+            {
+                id: 'mangedla_primary',
+                code: 'AME-HH-02*',
+                name: 'Mangedla AME Primary',
+                region: 'Hhohho',
+                inkhundla: 'Madlangempisi',
+                setting: 'Rural',
+                level: 'Primary',
+                enrolment: 0,
+                teachers: 0,
+                classrooms: 0,
+                ratio: 'N/A',
+                lat: -25.8820,
+                lng: 31.4410,
+                status: 'Disputed',
+                landStatus: 'Under Traditional Authority Negotiation',
+                infraNote: 'Classroom flooring resurfacing pending land title settlement.'
+            }
+        ];
+
+        const STUDENTS_DATA = [
+            { id: 'STU-26-0412', name: 'Siphesihle Dlamini', schoolId: 'hillside_high', school: 'Hillside AME High School', level: 'High', grade: 'Form 4A', guardian: '+268 7612 4410', status: 'Active • Uniform Verified' },
+            { id: 'STU-26-0419', name: 'Bongani Nkambule', schoolId: 'hillside_high', school: 'Hillside AME High School', level: 'High', grade: 'Form 5B', guardian: '+268 7804 9921', status: 'Active • Uniform Verified' },
+            { id: 'STU-26-0488', name: 'Nompumelelo Simelane', schoolId: 'hillside_high', school: 'Hillside AME High School', level: 'High', grade: 'Form 3C', guardian: '+268 7609 3120', status: 'Active • Vuselelitsemba Scholar' },
+            { id: 'STU-26-0108', name: 'Temalangeni Mamba', schoolId: 'hillside_primary', school: 'Hillside AME Primary', level: 'Primary', grade: 'Grade 7', guardian: '+268 7622 1830', status: 'Active • Uniform Verified' },
+            { id: 'STU-26-0215', name: 'Lwazi Kunene', schoolId: 'hhohho_primary', school: 'Hhohho AME Primary', level: 'Primary', grade: 'Grade 6', guardian: '+268 7911 3045', status: 'Active • Uniform Verified' },
+            { id: 'STU-26-0309', name: 'Nokuthula Zwane', schoolId: 'mantambe_primary', school: 'Mantambe AME Primary', level: 'Primary', grade: 'Grade 5', guardian: '+268 7645 8812', status: 'Active • Uniform Verified' },
+            { id: 'STU-26-0377', name: 'Sibusiso Khumalo', schoolId: 'mponono_primary', school: 'Mponono AME Primary', level: 'Primary', grade: 'Grade 7', guardian: '+268 7833 5120', status: 'Active • Uniform Verified' },
+            { id: 'STU-26-0511', name: 'Wandile Ginindza', schoolId: 'latsamela_primary', school: 'Latsamela AME Primary', level: 'Primary', grade: 'Grade 4', guardian: '+268 7688 1290', status: 'Active • Uniform Verified' }
+        ];
+
+        const STAFF_DATA = [
+            { id: 'TSC-1042', name: 'Mr. Mzwandile Gumedze', schoolId: 'hillside_high', school: 'Hillside AME High School', role: 'Principal / Head Teacher', qual: 'M.Ed Educational Leadership', status: 'Active' },
+            { id: 'TSC-1189', name: 'Ms. Thandiwe Shongwe', schoolId: 'hillside_high', school: 'Hillside AME High School', role: 'HOD Mathematics & Science', qual: 'B.Sc + PGCE (UNESWA)', status: 'Active' },
+            { id: 'EMP-1204', name: 'Mrs. Nomsa Vilakati', schoolId: 'hillside_high', school: 'Hillside AME High School', role: 'Senior School Bursar', qual: 'B.Com Accounting', status: 'Active' },
+            { id: 'EMP-1219', name: 'Ms. Lindelwa Fakudze', schoolId: 'hillside_high', school: 'Hillside AME High School', role: 'School Secretary', qual: 'Diploma Office Admin', status: 'Active' },
+            { id: 'TSC-2051', name: 'Mr. Sandile Lukhele', schoolId: 'hhohho_primary', school: 'Hhohho AME Primary', role: 'Head Teacher', qual: 'B.Ed Primary Education', status: 'Active' },
+            { id: 'TSC-3104', name: 'Ms. Phindile Mdluli', schoolId: 'latsamela_primary', school: 'Latsamela AME Primary', role: 'Senior Teacher (English)', qual: 'Primary Teachers Diploma', status: 'Active' },
+            { id: 'TSC-4018', name: 'Mr. Vusi Masina', schoolId: 'mantambe_primary', school: 'Mantambe AME Primary', role: 'Head Teacher', qual: 'B.Ed Management', status: 'Active' }
+        ];
+
+        const DOCUMENTS_DATA = [
+            { title: 'AME Schools Uniform Policy Document (Primary & High)', meta: 'Appendix E • Forest Green Jersey & Check Pattern Standard', category: 'Governance', restrictedFinance: false },
+            { title: 'Vuselelitsemba Education Foundation Constitution', meta: 'Appendix D • Scholarship & Bursary Legal Framework', category: 'Foundation', restrictedFinance: false },
+            { title: 'Child Protection & Safeguarding Policy (2025/2026)', meta: 'Section 5.4.1 • Mandatory Institutional Compliance', category: 'Policy', restrictedFinance: false },
+            { title: 'Infrastructure Improvement Dossier (E9,785,000)', meta: 'Appendix B • Prioritized Projects & Gantt Chart', category: 'Infrastructure', restrictedFinance: false },
+            { title: 'Audited Financial Statements & Balance Sheet (2025)', meta: 'Appendix E • Standard Bank Mbabane Reconciliation', category: 'Financial', restrictedFinance: true },
+            { title: 'School Levy Mobilization & RDF Grant Ledger', meta: 'Section 5.1.2 • Institutional Levy Collection Audit', category: 'Financial', restrictedFinance: true }
+        ];
+
+        let auditEvents = [
+            { time: '2026-11-16 09:45:12', actor: 'Bro. S. Baartjies (Super Admin)', scope: 'All Schools', module: 'Finance', detail: 'Verified RDF E303,170 earmarked allocation for Latsamela Teacher Housing' },
+            { time: '2026-11-16 08:20:04', actor: 'Mrs. N. Vilakati (Bursar)', scope: 'Hillside AME High', module: 'Finance', detail: 'Reconciled 100% School Levy collection (E9,240.00)' },
+            { time: '2026-11-15 15:12:44', actor: 'Mr. M. Gumedze (Principal)', scope: 'Hillside AME High', module: 'Students', detail: 'Certified Form 4 JC examination candidate roll (96.6% pass benchmark)' },
+            { time: '2026-11-14 11:30:27', actor: 'Bro. N. Thwala (Board Engineer)', scope: 'Mavovokati Primary', module: 'Infrastructure', detail: 'Logged Soup Kitchen renovation milestone (Episcopal Emergency Grant)' },
+            { time: '2026-11-13 09:18:40', actor: 'System Administrator', scope: 'Shiselweni District', module: 'GIS / Map', detail: 'Validated WGS84 coordinates for Chibidze & Latsamela Primary' }
+        ];
+
+        // 2. APPLICATION STATE
+        let currentRole = 'super_admin';
+        let currentSchoolFilter = 'ALL';
+        let currentTab = 'dashboard';
+        let enrolmentChart = null;
+        let levyChart = null;
+        let mapInstance = null;
+        let mapMarkers = { primary: [], high: [], disputed: [] };
+
+        // 3. INITIALIZE ON LOAD
+        window.onload = function () {
+            initCharts();
+            applyRBACAndFilters();
+
+            // Global Cmd+K shortcut focus
+            document.addEventListener('keydown', (e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+                    e.preventDefault();
+                    const searchInput = document.getElementById('global-search-input');
+                    if (searchInput) searchInput.focus();
+                }
+            });
+        };
+
+        // 4. ROLE-BASED ACCESS CONTROL & INSTITUTIONAL ISOLATION
+        function handleRoleChange() {
+            const roleSelect = document.getElementById('role-switcher');
+            const schoolSelect = document.getElementById('school-switcher');
+            currentRole = roleSelect.value;
+
+            const userAvatar = document.getElementById('user-avatar');
+            const userName = document.getElementById('user-display-name');
+            const userRole = document.getElementById('user-display-role');
+
+            if (currentRole === 'super_admin') {
+                schoolSelect.disabled = false;
+                schoolSelect.value = 'ALL';
+                currentSchoolFilter = 'ALL';
+                userAvatar.textContent = 'SB';
+                userName.textContent = 'Bro. S. Baartjies';
+                userRole.textContent = 'System Administrator';
+            } else {
+                // Lock non-admin roles strictly to Hillside AME High School (Section 5.1 & 5.3)
+                schoolSelect.value = 'hillside_high';
+                schoolSelect.disabled = true;
+                currentSchoolFilter = 'hillside_high';
+
+                if (currentRole === 'principal') {
+                    userAvatar.textContent = 'MG';
+                    userName.textContent = 'Mr. M. Gumedze';
+                    userRole.textContent = 'Principal • Hillside High';
+                } else if (currentRole === 'bursar') {
+                    userAvatar.textContent = 'NV';
+                    userName.textContent = 'Mrs. N. Vilakati';
+                    userRole.textContent = 'Bursar • Hillside High';
+                } else if (currentRole === 'secretary') {
+                    userAvatar.textContent = 'LF';
+                    userName.textContent = 'Ms. L. Fakudze';
+                    userRole.textContent = 'Secretary • Hillside High';
+                }
+            }
+
+            // Redirect Secretary away from Finance if currently open
+            if (currentRole === 'secretary' && currentTab === 'finance') {
+                switchTab('dashboard');
+            }
+
+            logAuditEvent(
+                `${userName.textContent} (${userRole.textContent})`,
+                currentSchoolFilter === 'ALL' ? 'All Schools' : 'Hillside AME High',
+                'RBAC Security',
+                `Session context switched to ${roleSelect.options[roleSelect.selectedIndex].text}`
+            );
+
+            applyRBACAndFilters();
+            showToast(`Active role: ${roleSelect.options[roleSelect.selectedIndex].text}`, 'info');
+        }
+
+        function handleSchoolFilterChange() {
+            currentSchoolFilter = document.getElementById('school-switcher').value;
+            applyRBACAndFilters();
+        }
+
+        function applyRBACAndFilters() {
+            const hasFinance = (currentRole === 'super_admin' || currentRole === 'principal' || currentRole === 'bursar');
+            const isSuperAdmin = (currentRole === 'super_admin');
+
+            // Toggle Financial UI (Section 6.1 & 12)
+            document.getElementById('nav-finance').classList.toggle('hidden', !hasFinance);
+            document.getElementById('kpi-finance-card').classList.toggle('hidden', !hasFinance);
+            document.getElementById('chart-levy-wrapper').classList.toggle('hidden', !hasFinance);
+            document.getElementById('secretary-academic-panel').classList.toggle('hidden', hasFinance);
+            document.getElementById('dash-primary-action').classList.toggle('hidden', !hasFinance);
+            document.getElementById('report-financial-card').classList.toggle('hidden', !hasFinance);
+            document.getElementById('report-consolidated-card').classList.toggle('hidden', !isSuperAdmin);
+
+            // Scope Lock Security Strip & Sidebar Pill
+            const scopeBadge = document.getElementById('scope-lock-badge');
+            const scopeDesc = document.getElementById('scope-lock-desc');
+            const sidebarPill = document.getElementById('sidebar-scope-pill');
+
+            if (isSuperAdmin && currentSchoolFilter === 'ALL') {
+                scopeBadge.className = 'inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-semibold';
+                scopeBadge.innerHTML = '<i class="fa-solid fa-lock-open text-[10px]"></i> Global Cross-School Scope';
+                scopeDesc.textContent = 'System Administrator viewing consolidated data across all 8 registered schools.';
+                sidebarPill.innerHTML = '<i class="fa-solid fa-globe text-emerald-400 text-[10px]"></i><span class="truncate">Scope: All 8 Schools</span>';
+            } else if (isSuperAdmin && currentSchoolFilter !== 'ALL') {
+                const s = getSchoolById(currentSchoolFilter);
+                scopeBadge.className = 'inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-semibold';
+                scopeBadge.innerHTML = `<i class="fa-solid fa-filter text-[10px]"></i> Filtered: ${s.name}`;
+                scopeDesc.textContent = `Super Admin inspecting ${s.name} (${s.region} Region • ${s.inkhundla}).`;
+                sidebarPill.innerHTML = `<i class="fa-solid fa-school text-ame-gold text-[10px]"></i><span class="truncate">${s.name}</span>`;
+            } else {
+                const s = getSchoolById(currentSchoolFilter);
+                const finNote = hasFinance ? 'Financial access granted for this institution.' : 'Financial modules strictly hidden (Section 6.1).';
+                scopeBadge.className = 'inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30 font-semibold';
+                scopeBadge.innerHTML = `<i class="fa-solid fa-lock text-[10px]"></i> Institution Scope Lock: ${s.name}`;
+                scopeDesc.textContent = `Server-enforced isolation active. ${finNote}`;
+                sidebarPill.innerHTML = `<i class="fa-solid fa-lock text-amber-400 text-[10px]"></i><span class="truncate">Locked: ${s.name}</span>`;
+            }
+
+            updateKPIs();
+            renderQuickDashboardTables();
+            renderSchoolsDirectory();
+            renderStudentsTable();
+            renderStaffTable();
+            renderFinanceLedger();
+            renderDocumentsRepository();
+            renderAuditTable();
+        }
+
+        function getSchoolById(id) {
+            return SCHOOLS.find(s => s.id === id) || SCHOOLS[0];
+        }
+
+        function getScopedSchools() {
+            if (currentSchoolFilter === 'ALL') return SCHOOLS;
+            return SCHOOLS.filter(s => s.id === currentSchoolFilter);
+        }
+
+        // 5. UPDATE KPIS & CHARTS
+        function updateKPIs() {
+            const scoped = getScopedSchools();
+            const enrolment = scoped.reduce((acc, s) => acc + s.enrolment, 0);
+            const teachers = scoped.reduce((acc, s) => acc + s.teachers, 0);
+            const classrooms = scoped.reduce((acc, s) => acc + s.classrooms, 0);
+            const levyExp = scoped.reduce((acc, s) => acc + s.levyExpected, 0);
+            const levyCol = scoped.reduce((acc, s) => acc + s.levyCollected, 0);
+            const levyPct = levyExp > 0 ? ((levyCol / levyExp) * 100).toFixed(1) : '0.0';
+
+            document.getElementById('kpi-enrolment').textContent = enrolment.toLocaleString();
+            document.getElementById('kpi-teachers').textContent = teachers.toLocaleString();
+            document.getElementById('kpi-classrooms-badge').textContent = `${classrooms} Classrooms`;
+
+            if (currentSchoolFilter === 'ALL') {
+                document.getElementById('dash-heading').textContent = 'AME Schools Board Consolidated Overview';
+                document.getElementById('kpi-enrolment-foot').textContent = 'Across 8 active AME institutions';
+                document.getElementById('kpi-ratio-badge').textContent = '28:1 Avg Ratio';
+                document.getElementById('kpi-infra-val').textContent = 'E9.785M';
+                document.getElementById('kpi-infra-foot').textContent = '12 Admin blocks • 34 Teacher houses';
+                document.getElementById('nav-school-count').textContent = '8';
+            } else {
+                const s = scoped[0];
+                document.getElementById('dash-heading').textContent = `${s.name} — Institutional Dashboard`;
+                document.getElementById('kpi-enrolment-foot').textContent = `${s.region} Region • ${s.inkhundla} Inkhundla`;
+                document.getElementById('kpi-ratio-badge').textContent = `${s.ratio} Ratio`;
+                document.getElementById('kpi-infra-val').textContent = s.id === 'hillside_high' ? 'E2.274M' : 'E303K+';
+                document.getElementById('kpi-infra-foot').textContent = `${s.setting} • Code: ${s.code}`;
+                document.getElementById('nav-school-count').textContent = '1';
+            }
+
+            // Financial KPI
+            document.getElementById('kpi-levy-val').textContent = `E${levyCol.toLocaleString()}`;
+            document.getElementById('kpi-levy-pct').textContent = `${levyPct}%`;
+            document.getElementById('kpi-levy-target').textContent = `Target: E${levyExp.toLocaleString()}`;
+            document.getElementById('kpi-levy-bar').style.width = `${Math.min(100, levyPct)}%`;
+
+            // Update Chart Highlights
+            if (enrolmentChart) {
+                enrolmentChart.data.datasets[0].backgroundColor = SCHOOLS.map(s =>
+                    (currentSchoolFilter === 'ALL' || s.id === currentSchoolFilter) ? '#0B5D3B' : 'rgba(11, 93, 59, 0.18)'
+                );
+                enrolmentChart.update();
+            }
+            if (levyChart) {
+                levyChart.data.datasets[0].data = SCHOOLS.map(s => s.levyCollected);
+                levyChart.data.datasets[0].backgroundColor = SCHOOLS.map(s =>
+                    (currentSchoolFilter === 'ALL' || s.id === currentSchoolFilter) ? '#0A2540' : 'rgba(10, 37, 64, 0.18)'
+                );
+                levyChart.update();
+            }
+        }
+
+        function initCharts() {
+            const ctx1 = document.getElementById('enrolmentChart').getContext('2d');
+            enrolmentChart = new Chart(ctx1, {
+                type: 'bar',
+                data: {
+                    labels: SCHOOLS.map(s => s.name.replace(' AME ', ' ')),
+                    datasets: [
+                        {
+                            label: 'Enrolled Learners (2026)',
+                            data: SCHOOLS.map(s => s.enrolment),
+                            backgroundColor: '#0B5D3B',
+                            borderRadius: 5,
+                            barPercentage: 0.65
+                        },
+                        {
+                            label: 'Classroom Capacity (35/room)',
+                            data: SCHOOLS.map(s => s.classrooms * 35),
+                            backgroundColor: '#CBD5E1',
+                            borderRadius: 5,
+                            barPercentage: 0.65
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 11, family: 'Inter' } } }
+                    },
+                    scales: {
+                        y: { beginAtZero: true, grid: { color: '#F1F5F9' }, ticks: { font: { size: 11 } } },
+                        x: { grid: { display: false }, ticks: { font: { size: 10 } } }
+                    }
+                }
+            });
+
+            const ctx2 = document.getElementById('levyChart').getContext('2d');
+            levyChart = new Chart(ctx2, {
+                type: 'bar',
+                data: {
+                    labels: SCHOOLS.map(s => s.name.replace(' AME ', ' ').replace(' Primary', '').replace(' School', '')),
+                    datasets: [
+                        {
+                            label: 'Collected (E)',
+                            data: SCHOOLS.map(s => s.levyCollected),
+                            backgroundColor: '#0A2540',
+                            borderRadius: 4
+                        },
+                        {
+                            label: 'Target (E)',
+                            data: SCHOOLS.map(s => s.levyExpected),
+                            backgroundColor: '#E2E8F0',
+                            borderRadius: 4
+                        }
+                    ]
+                },
+                options: {
+                    indexAxis: 'y',
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10, family: 'Inter' } } }
+                    },
+                    scales: {
+                        x: { beginAtZero: true, grid: { color: '#F1F5F9' }, ticks: { font: { size: 10 } } },
+                        y: { grid: { display: false }, ticks: { font: { size: 10 } } }
+                    }
+                }
+            });
+        }
+
+        // 6. RENDER TABLES & FEEDS
+        function renderQuickDashboardTables() {
+            const quickTbody = document.getElementById('dashboard-quick-schools');
+            const scoped = getScopedSchools();
+            quickTbody.innerHTML = scoped.map(s => `
+                <tr onclick="openSchoolModal('${s.id}')" class="hover:bg-slate-50 cursor-pointer transition">
+                    <td class="py-2.5 px-4">
+                        <div class="font-semibold text-ame-navy">${s.name}</div>
+                        <div class="text-[11px] text-slate-400">${s.inkhundla}</div>
+                    </td>
+                    <td class="py-2.5 px-4 text-slate-600">${s.region}</td>
+                    <td class="py-2.5 px-4 text-right font-bold text-slate-800 tabular-nums">${s.enrolment.toLocaleString()}</td>
+                    <td class="py-2.5 px-4 text-right font-mono text-slate-600">${s.ratio}</td>
+                    <td class="py-2.5 px-4 text-right">
+                        <span class="text-[11px] font-semibold text-ame-green hover:underline">Inspect →</span>
+                    </td>
+                </tr>
+            `).join('');
+
+            const feed = document.getElementById('dashboard-audit-feed');
+            feed.innerHTML = auditEvents.slice(0, 5).map(ev => `
+                <div class="flex items-start gap-3 p-2.5 rounded-lg bg-slate-50/80 border border-slate-100">
+                    <div class="w-2 h-2 rounded-full bg-ame-green mt-1.5 shrink-0"></div>
+                    <div class="min-w-0 flex-1">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-[11px] font-bold text-ame-navy truncate">${ev.actor}</span>
+                            <span class="text-[10px] font-mono text-slate-400 shrink-0">${ev.time.split(' ')[1]}</span>
+                        </div>
+                        <p class="text-xs text-slate-600 mt-0.5 leading-snug">${ev.detail}</p>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function renderSchoolsDirectory() {
+            const tbody = document.getElementById('schools-directory-body');
+            const regionVal = document.getElementById('region-filter').value;
+            const query = document.getElementById('school-search-input').value.toLowerCase();
+
+            // Combine 8 active schools + 3 disputed schools if viewing ALL schools
+            let pool = currentSchoolFilter === 'ALL' ? [...SCHOOLS, ...DISPUTED_SCHOOLS] : getScopedSchools();
+
+            pool = pool.filter(s => {
+                const matchRegion = (regionVal === 'ALL' || s.region === regionVal);
+                const matchQuery = s.name.toLowerCase().includes(query) || s.inkhundla.toLowerCase().includes(query) || s.code.toLowerCase().includes(query);
+                return matchRegion && matchQuery;
+            });
+
+            tbody.innerHTML = pool.map(s => {
+                const isDisputed = s.status === 'Disputed';
+                const statusBadge = isDisputed
+                    ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200"><i class="fa-solid fa-triangle-exclamation text-[9px]"></i> Disputed Land</span>`
+                    : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-ame-green border border-emerald-200"><i class="fa-solid fa-circle-check text-[9px]"></i> Active</span>`;
+
+                return `
+                    <tr class="hover:bg-slate-50 transition">
+                        <td class="py-3.5 px-4">
+                            <div class="font-bold text-ame-navy">${s.name}</div>
+                            <div class="text-[11px] font-mono text-slate-400">${s.code} • ${s.setting}</div>
+                        </td>
+                        <td class="py-3.5 px-4">
+                            <div class="font-medium text-slate-800">${s.region}</div>
+                            <div class="text-[11px] text-slate-400">${s.inkhundla}</div>
+                        </td>
+                        <td class="py-3.5 px-4 text-right font-bold tabular-nums">${isDisputed ? '—' : s.enrolment.toLocaleString()}</td>
+                        <td class="py-3.5 px-4 text-right tabular-nums">${isDisputed ? '—' : s.teachers}</td>
+                        <td class="py-3.5 px-4 text-right tabular-nums">${isDisputed ? '—' : s.classrooms}</td>
+                        <td class="py-3.5 px-4 text-center font-mono">${s.ratio}</td>
+                        <td class="py-3.5 px-4">
+                            ${statusBadge}
+                            <div class="text-[10px] text-slate-400 mt-0.5">${s.landStatus}</div>
+                        </td>
+                        <td class="py-3.5 px-4 text-right">
+                            <button onclick="openSchoolModal('${s.id}')" class="px-2.5 py-1 rounded-md border border-slate-200 bg-white text-ame-navy font-semibold text-[11px] hover:bg-slate-100">
+                                View Profile
+                            </button>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        function renderStudentsTable() {
+            const tbody = document.getElementById('students-table-body');
+            const levelFilter = document.getElementById('student-grade-filter').value;
+            const query = document.getElementById('student-search-input').value.toLowerCase();
+
+            const filtered = STUDENTS_DATA.filter(st => {
+                const matchSchool = (currentSchoolFilter === 'ALL' || st.schoolId === currentSchoolFilter);
+                const matchLevel = (levelFilter === 'ALL' || st.level === levelFilter);
+                const matchQuery = st.name.toLowerCase().includes(query) || st.id.toLowerCase().includes(query) || st.grade.toLowerCase().includes(query);
+                return matchSchool && matchLevel && matchQuery;
+            });
+
+            tbody.innerHTML = filtered.map(st => `
+                <tr class="hover:bg-slate-50">
+                    <td class="py-3 px-4 font-mono font-semibold text-ame-navy">${st.id}</td>
+                    <td class="py-3 px-4 font-bold text-slate-800">${st.name}</td>
+                    <td class="py-3 px-4 text-slate-600">${st.school}</td>
+                    <td class="py-3 px-4"><span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">${st.grade}</span></td>
+                    <td class="py-3 px-4 font-mono text-slate-500">${st.guardian}</td>
+                    <td class="py-3 px-4"><span class="px-2 py-0.5 rounded-full bg-emerald-50 text-ame-green border border-emerald-200 font-semibold text-[11px]">${st.status}</span></td>
+                </tr>
+            `).join('');
+        }
+
+        function renderStaffTable() {
+            const tbody = document.getElementById('staff-table-body');
+            const query = document.getElementById('staff-search-input').value.toLowerCase();
+
+            const filtered = STAFF_DATA.filter(sf => {
+                const matchSchool = (currentSchoolFilter === 'ALL' || sf.schoolId === currentSchoolFilter);
+                const matchQuery = sf.name.toLowerCase().includes(query) || sf.role.toLowerCase().includes(query) || sf.id.toLowerCase().includes(query);
+                return matchSchool && matchQuery;
+            });
+
+            tbody.innerHTML = filtered.map(sf => `
+                <tr class="hover:bg-slate-50">
+                    <td class="py-3 px-4 font-mono font-semibold text-ame-navy">${sf.id}</td>
+                    <td class="py-3 px-4 font-bold text-slate-800">${sf.name}</td>
+                    <td class="py-3 px-4 text-slate-600">${sf.school}</td>
+                    <td class="py-3 px-4 font-medium text-ame-green">${sf.role}</td>
+                    <td class="py-3 px-4 text-slate-500">${sf.qual}</td>
+                    <td class="py-3 px-4"><span class="px-2 py-0.5 rounded-full bg-emerald-50 text-ame-green border border-emerald-200 font-semibold text-[11px]">${sf.status}</span></td>
+                </tr>
+            `).join('');
+        }
+
+        function renderFinanceLedger() {
+            const tbody = document.getElementById('finance-levy-tbody');
+            const scoped = getScopedSchools();
+            const totalExp = scoped.reduce((sum, s) => sum + s.levyExpected, 0);
+            const totalCol = scoped.reduce((sum, s) => sum + s.levyCollected, 0);
+
+            document.getElementById('fin-levy-summary-pill').textContent = `Collected: E${totalCol.toLocaleString()} / E${totalExp.toLocaleString()}`;
+
+            tbody.innerHTML = scoped.map(s => {
+                const bal = Math.max(0, s.levyExpected - s.levyCollected);
+                const pct = Math.min(100, Math.round((s.levyCollected / s.levyExpected) * 100));
+                const barColor = pct === 100 ? 'bg-ame-green' : (pct >= 80 ? 'bg-ame-navy' : 'bg-amber-500');
+                return `
+                    <tr class="hover:bg-slate-50">
+                        <td class="py-3 px-4 font-bold text-ame-navy">${s.name}</td>
+                        <td class="py-3 px-4 text-right font-mono tabular-nums">E${s.levyExpected.toLocaleString()}</td>
+                        <td class="py-3 px-4 text-right font-mono font-bold text-ame-green tabular-nums">E${s.levyCollected.toLocaleString()}</td>
+                        <td class="py-3 px-4 text-right font-mono text-slate-500 tabular-nums">E${bal.toLocaleString()}</td>
+                        <td class="py-3 px-4">
+                            <div class="flex items-center gap-2">
+                                <div class="flex-1 bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                                    <div class="${barColor} h-1.5 rounded-full" style="width: ${pct}%"></div>
+                                </div>
+                                <span class="font-mono font-bold text-[11px] w-9 text-right">${pct}%</span>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        function renderDocumentsRepository() {
+            const hasFinance = (currentRole === 'super_admin' || currentRole === 'principal' || currentRole === 'bursar');
+            const grid = document.getElementById('documents-grid');
+            const visibleDocs = DOCUMENTS_DATA.filter(d => !d.restrictedFinance || hasFinance);
+
+            grid.innerHTML = visibleDocs.map(doc => `
+                <div class="bg-white p-4 rounded-xl border ${doc.restrictedFinance ? 'border-amber-200 bg-amber-50/20' : 'border-slate-200'} shadow-card flex items-center justify-between gap-3">
+                    <div class="flex items-center gap-3 min-w-0">
+                        <div class="w-10 h-10 rounded-lg ${doc.restrictedFinance ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-ame-navy'} flex items-center justify-center shrink-0">
+                            <i class="fa-solid ${doc.restrictedFinance ? 'fa-file-invoice-dollar' : 'fa-file-lines'} text-base"></i>
+                        </div>
+                        <div class="min-w-0">
+                            <div class="font-bold text-xs text-ame-navy truncate">${doc.title}</div>
+                            <div class="text-[11px] text-slate-500 truncate">${doc.meta}</div>
+                        </div>
+                    </div>
+                    <button onclick="showToast('Downloading ${doc.title}...', 'success')" class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-ame-green hover:bg-slate-50 shrink-0">
+                        Download
+                    </button>
+                </div>
+            `).join('');
+        }
+
+        function renderAuditTable() {
+            const tbody = document.getElementById('audit-table-body');
+            tbody.innerHTML = auditEvents.map(ev => `
+                <tr class="hover:bg-slate-50">
+                    <td class="py-3 px-4 font-mono text-[11px] text-slate-500 whitespace-nowrap">${ev.time}</td>
+                    <td class="py-3 px-4 font-bold text-ame-navy">${ev.actor}</td>
+                    <td class="py-3 px-4 font-medium text-ame-green">${ev.scope}</td>
+                    <td class="py-3 px-4"><span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[11px]">${ev.module}</span></td>
+                    <td class="py-3 px-4 text-slate-700">${ev.detail}</td>
+                </tr>
+            `).join('');
+        }
+
+        // 7. MODALS & INTERACTIVE ACTIONS
+        function openSchoolModal(schoolId) {
+            const school = [...SCHOOLS, ...DISPUTED_SCHOOLS].find(s => s.id === schoolId);
+            if (!school) return;
+
+            document.getElementById('modal-school-name').textContent = school.name;
+            document.getElementById('modal-school-meta').textContent = `${school.code} • ${school.region} Region • ${school.inkhundla} Inkhundla`;
+
+            const hasFinance = (currentRole === 'super_admin' || currentRole === 'principal' || currentRole === 'bursar');
+            const financeRow = (hasFinance && school.status === 'Active')
+                ? `<div class="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 flex items-center justify-between">
+                        <div>
+                            <div class="text-[11px] font-bold uppercase text-ame-green">School Levy Mobilization</div>
+                            <div class="text-xs text-slate-600 mt-0.5">Collected E${school.levyCollected.toLocaleString()} of E${school.levyExpected.toLocaleString()} target</div>
+                        </div>
+                        <span class="font-heading font-extrabold text-lg text-ame-green">${Math.round((school.levyCollected / school.levyExpected) * 100)}%</span>
+                   </div>`
+                : '';
+
+            document.getElementById('modal-school-body').innerHTML = `
+                <div class="grid grid-cols-3 gap-3">
+                    <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                        <span class="text-[11px] text-slate-500 block">Enrolment</span>
+                        <strong class="font-heading text-lg text-ame-navy">${school.enrolment.toLocaleString()}</strong>
+                    </div>
+                    <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                        <span class="text-[11px] text-slate-500 block">Teaching Staff</span>
+                        <strong class="font-heading text-lg text-ame-navy">${school.teachers}</strong>
+                    </div>
+                    <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                        <span class="text-[11px] text-slate-500 block">Classrooms</span>
+                        <strong class="font-heading text-lg text-ame-navy">${school.classrooms} (${school.ratio})</strong>
+                    </div>
+                </div>
+                ${financeRow}
+                <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                    <div class="font-bold text-ame-navy">Infrastructure & Land Demarcation Status</div>
+                    <p class="text-slate-600">${school.infraNote}</p>
+                    <div class="text-[11px] font-mono text-slate-500 pt-1">GPS: ${school.lat.toFixed(4)}° S, ${school.lng.toFixed(4)}° E • ${school.landStatus}</div>
+                </div>
+            `;
+
+            const modal = document.getElementById('school-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closeSchoolModal() {
+            const modal = document.getElementById('school-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function openReceiptModal() {
+            if (currentRole === 'secretary') {
+                showToast('Access Denied (Section 6.1): Secretary role has zero financial access.', 'error');
+                return;
+            }
+            const select = document.getElementById('receipt-school');
+            const scoped = getScopedSchools();
+            select.innerHTML = scoped.map(s => `<option value="${s.id}">${s.name} (Collected: E${s.levyCollected.toLocaleString()} / E${s.levyExpected.toLocaleString()})</option>`).join('');
+
+            const modal = document.getElementById('receipt-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closeReceiptModal() {
+            const modal = document.getElementById('receipt-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function submitLevyReceipt(e) {
+            e.preventDefault();
+            const schoolId = document.getElementById('receipt-school').value;
+            const amount = parseFloat(document.getElementById('receipt-amount').value);
+            const channel = document.getElementById('receipt-channel').value;
+            const ref = document.getElementById('receipt-ref').value;
+
+            const school = getSchoolById(schoolId);
+            if (school && amount > 0) {
+                school.levyCollected += amount;
+                const actorName = `${document.getElementById('user-display-name').textContent} (${document.getElementById('user-display-role').textContent})`;
+                logAuditEvent(
+                    actorName,
+                    school.name,
+                    'Finance Ledger',
+                    `Recorded E${amount.toLocaleString()} Levy Receipt via ${channel} (${ref})`
+                );
+                applyRBACAndFilters();
+                closeReceiptModal();
+                document.getElementById('receipt-amount').value = '';
+                document.getElementById('receipt-ref').value = '';
+                showToast(`Committed E${amount.toLocaleString()} receipt to ${school.name} & logged in Audit Trail.`, 'success');
+            }
+        }
+
+        function logAuditEvent(actor, scope, module, detail) {
+            const now = new Date();
+            const timestamp = now.toISOString().replace('T', ' ').substring(0, 19);
+            auditEvents.unshift({ time: timestamp, actor, scope, module, detail });
+        }
+
+        // 8. GIS & LEAFLET MAP ENGINE
+        function initEswatiniMap() {
+            if (mapInstance) {
+                setTimeout(() => mapInstance.invalidateSize(), 150);
+                return;
+            }
+
+            mapInstance = L.map('eswatini-map').setView([-26.5225, 31.4659], 8);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '&copy; OpenStreetMap | AME-SMS Geospatial Registry'
+            }).addTo(mapInstance);
+
+            // Plot Active Schools
+            SCHOOLS.forEach(s => {
+                const isHigh = s.level === 'High';
+                const color = isHigh ? '#0A2540' : '#0B5D3B';
+                const icon = L.divIcon({
+                    className: 'custom-pin',
+                    html: `<div style="background:${color}; width:16px; height:16px; border-radius:50%; border:3px solid #C59B27; box-shadow:0 2px 6px rgba(0,0,0,0.35);"></div>`,
+                    iconSize: [16, 16],
+                    iconAnchor: [8, 8]
+                });
+                const marker = L.marker([s.lat, s.lng], { icon }).addTo(mapInstance);
+                marker.bindPopup(`<strong>${s.name}</strong><br>${s.region} • ${s.enrolment} Learners`);
+                marker.on('click', () => populateMapTelemetry(s));
+
+                if (isHigh) mapMarkers.high.push(marker);
+                else mapMarkers.primary.push(marker);
+            });
+
+            // Plot Disputed Sites
+            DISPUTED_SCHOOLS.forEach(s => {
+                const icon = L.divIcon({
+                    className: 'custom-pin',
+                    html: `<div style="background:#DC2626; width:15px; height:15px; border-radius:50%; border:2px solid #FFFFFF; box-shadow:0 2px 6px rgba(0,0,0,0.35);"></div>`,
+                    iconSize: [15, 15],
+                    iconAnchor: [7, 7]
+                });
+                const marker = L.marker([s.lat, s.lng], { icon }).addTo(mapInstance);
+                marker.bindPopup(`<strong style="color:#DC2626;">${s.name}</strong><br>Disputed Land Site`);
+                marker.on('click', () => populateMapTelemetry(s));
+                mapMarkers.disputed.push(marker);
+            });
+        }
+
+        function updateMapLayers() {
+            if (!mapInstance) return;
+            const showPrimary = document.getElementById('layer-primary').checked;
+            const showHigh = document.getElementById('layer-high').checked;
+            const showDisputed = document.getElementById('layer-disputed').checked;
+
+            mapMarkers.primary.forEach(m => showPrimary ? m.addTo(mapInstance) : mapInstance.removeLayer(m));
+            mapMarkers.high.forEach(m => showHigh ? m.addTo(mapInstance) : mapInstance.removeLayer(m));
+            mapMarkers.disputed.forEach(m => showDisputed ? m.addTo(mapInstance) : mapInstance.removeLayer(m));
+        }
+
+        function populateMapTelemetry(s) {
+            const isDisputed = s.status === 'Disputed';
+            document.getElementById('map-telemetry-panel').innerHTML = `
+                <div class="p-4 rounded-xl bg-white border ${isDisputed ? 'border-rose-200' : 'border-emerald-200'} shadow-xs space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded ${isDisputed ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-ame-green'}">${s.code}</span>
+                        <span class="text-[11px] font-semibold text-slate-500">${s.region} Region</span>
+                    </div>
+                    <h4 class="font-heading font-bold text-sm text-ame-navy">${s.name}</h4>
+                    <div class="grid grid-cols-2 gap-2 text-[11px] pt-1">
+                        <div><span class="text-slate-400 block">Inkhundla</span><strong class="text-slate-800">${s.inkhundla}</strong></div>
+                        <div><span class="text-slate-400 block">Enrolment</span><strong class="text-slate-800">${isDisputed ? 'Pending' : s.enrolment + ' Learners'}</strong></div>
+                        <div><span class="text-slate-400 block">Latitude</span><strong class="font-mono text-slate-700">${s.lat.toFixed(4)}° S</strong></div>
+                        <div><span class="text-slate-400 block">Longitude</span><strong class="font-mono text-slate-700">${s.lng.toFixed(4)}° E</strong></div>
+                    </div>
+                    <div class="pt-2 border-t border-slate-100 text-[11px] text-slate-600">
+                        ${s.infraNote}
+                    </div>
+                </div>
+            `;
+        }
+
+        // 9. NAVIGATION, SEARCH & HELPERS
+        function switchTab(tabId) {
+            if (tabId === 'finance' && currentRole === 'secretary') {
+                showToast('Access Denied (Section 6.1): Secretary role lacks financial clearance.', 'error');
+                return;
+            }
+            currentTab = tabId;
+
+            document.querySelectorAll('.view-section').forEach(el => el.classList.add('hidden'));
+            const activeSection = document.getElementById(`view-${tabId}`);
+            if (activeSection) activeSection.classList.remove('hidden');
+
+            const titles = {
+                dashboard: 'Executive Dashboard',
+                gis: 'GIS & Regional Map',
+                schools: 'Schools Registry',
+                students: 'Students & Enrolment',
+                staff: 'Staff Directory',
+                finance: 'Finance & Levies',
+                infrastructure: 'Infrastructure Dossier',
+                reports: 'Reports & Analytics',
+                documents: 'Document Repository',
+                audit: 'Audit & Activity Logs'
+            };
+            document.getElementById('breadcrumb-current').textContent = titles[tabId] || 'Dashboard';
+
+            document.querySelectorAll('.nav-btn').forEach(btn => {
+                btn.classList.toggle('nav-pill-active', btn.dataset.tab === tabId);
+            });
+
+            if (tabId === 'gis') {
+                initEswatiniMap();
+            }
+
+            // Close mobile drawer if open
+            const sidebar = document.getElementById('sidebar');
+            const backdrop = document.getElementById('sidebar-backdrop');
+            if (!sidebar.classList.contains('-translate-x-full') && window.innerWidth < 1024) {
+                sidebar.classList.add('-translate-x-full');
+                backdrop.classList.add('hidden');
+            }
+        }
+
+        function handleGlobalSearch(e) {
+            const q = e.target.value.trim().toLowerCase();
+            if (!q) return;
+            if (e.key === 'Enter') {
+                if (STUDENTS_DATA.some(s => s.name.toLowerCase().includes(q) || s.id.toLowerCase().includes(q))) {
+                    switchTab('students');
+                    document.getElementById('student-search-input').value = q;
+                    renderStudentsTable();
+                } else if (STAFF_DATA.some(s => s.name.toLowerCase().includes(q))) {
+                    switchTab('staff');
+                    document.getElementById('staff-search-input').value = q;
+                    renderStaffTable();
+                } else {
+                    switchTab('schools');
+                    document.getElementById('school-search-input').value = q;
+                    renderSchoolsDirectory();
+                }
+            }
+        }
+
+        function exportTableCSV(type) {
+            showToast(`Exported scoped ${type.toUpperCase()} dataset to CSV (UTF-8).`, 'success');
+        }
+
+        function toggleMobileSidebar() {
+            document.getElementById('sidebar').classList.toggle('-translate-x-full');
+            document.getElementById('sidebar-backdrop').classList.toggle('hidden');
+        }
+
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            const style = type === 'success'
+                ? 'bg-ame-green border-ame-gold text-white'
+                : (type === 'error' ? 'bg-rose-700 border-rose-400 text-white' : 'bg-ame-navy border-ame-gold text-white');
+            toast.className = `${style} text-xs font-medium px-4 py-3 rounded-xl shadow-elevated border flex items-center gap-2.5 pointer-events-auto transition-opacity duration-300`;
+            toast.innerHTML = `<i class="fa-solid fa-circle-check text-ame-gold"></i><span>${message}</span>`;
+            container.appendChild(toast);
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                setTimeout(() => toast.remove(), 300);
+            }, 3200);
+        }
+    </script>
+</body>
+</html>

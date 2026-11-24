@@ -1,0 +1,76 @@
+# Backup and recovery operations
+
+The CLI backup contains a consistent MySQL dump and every document and facility photo referenced by the database. It encrypts the archive with AES-256-GCM using a key derived from `AME_BACKUP_KEY`. The key is not stored in the application or in the backup directory.
+
+## Configure the application and backups
+
+Set these variables in the Windows environment used by both Apache/PHP and the scheduled task. Restart Apache after changing machine-level variables.
+
+| Variable | Purpose | Local default |
+| --- | --- | --- |
+| `AME_DB_HOST` | MySQL host | `127.0.0.1` |
+| `AME_DB_NAME` | Application database | `ame_school_management` |
+| `AME_DB_USER` | MySQL application account | `root` |
+| `AME_DB_PASSWORD` | MySQL password | Empty |
+| `AME_DB_PORT` | MySQL TCP port, if non-default | MySQL client default |
+| `AME_BACKUP_DIR` | Backup directory | `C:\wamp64\ame_backups` |
+| `AME_BACKUP_KEY` | Secret used to encrypt and authenticate backups | Required; no default |
+| `AME_PRIVATE_DOCUMENTS_DIR` | Private document storage | `C:\wamp64\ame_private_documents` |
+| `AME_PRIVATE_FACILITY_PHOTOS_DIR` | Private facility-photo storage | `C:\wamp64\ame_private_facility_photos` |
+
+Use a dedicated database account with only the permissions the app requires. The bootstrap process only attempts automatic database creation for a `root` account; otherwise, create the database first and grant the application account access to it. Never place passwords or the backup key in source files.
+
+Generate a key in PowerShell, then store the resulting value as the `AME_BACKUP_KEY` machine environment variable (or in an equivalently protected secret store available to both Apache and the scheduled task):
+
+```powershell
+$bytes = New-Object byte[] 32
+$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+$rng.GetBytes($bytes)
+[Convert]::ToBase64String($bytes)
+```
+
+Keep a separately protected copy of the key. Losing it makes encrypted backups unrecoverable. Do not send it with the backup file or store it on the same disk.
+
+Restrict the backup directory's NTFS permissions to the application/scheduled-task account and administrators. Backup creation uses temporary unencrypted database/archive files in that protected directory before removing them; the final `.amebackup` file is authenticated and encrypted.
+
+The backup utility needs PHP CLI with `openssl` and `zip` extensions and the MySQL `mysqldump` utility. It searches WAMP's versioned MySQL folders by default. If necessary, set `AME_MYSQLDUMP_PATH` to the full executable path.
+
+Run a backup manually:
+
+```powershell
+php C:\wamp64\www\AME\maintenance\backup.php
+```
+
+The script writes encrypted `.amebackup` files to `AME_BACKUP_DIR` and removes its own backups older than 30 days after a successful run. It refuses to store backups inside the web-accessible project directory and fails if a referenced private file is missing.
+
+## Schedule daily backups on Windows
+
+Create a Task Scheduler task that runs daily at a quiet time (for example, 02:00):
+
+- Program: the full path to `php.exe`
+- Arguments: `C:\wamp64\www\AME\maintenance\backup.php`
+- Start in: `C:\wamp64\www\AME`
+- Run as an account that can read the application environment variables, connect to MySQL, and write to `AME_BACKUP_DIR`
+- Enable task history and configure a failure notification/operational check
+
+Run the task manually once after creating it. Confirm that it exits successfully and that a new `.amebackup` file appears. Monitor subsequent runs; file presence alone does not prove a restore will work.
+
+These are local backups. They do not protect against loss or compromise of the WAMP host or its disk. Copy encrypted backup files to a separately controlled location for off-host disaster recovery, while keeping the key separate.
+
+## Restore without overwriting the running system
+
+Restore always targets a separately created, empty database and new private-file directories. It does not change application environment settings or overwrite the live database/files. Use a separate database name from the one recorded in the archive and from the currently configured `AME_DB_NAME`.
+
+1. Create a new, empty database and grant the configured MySQL account access to it.
+2. Set `AME_RESTORE_DATABASE` to that database name.
+3. Optionally set `AME_RESTORE_DOCUMENTS_DIR` and `AME_RESTORE_FACILITY_PHOTOS_DIR` to new, non-existing directories outside the web root. Otherwise, new directories are created under `C:\wamp64\ame_recovery_<timestamp>`.
+4. Run:
+
+```powershell
+$env:AME_RESTORE_DATABASE = 'ame_recovery_test'
+php C:\wamp64\www\AME\maintenance\restore.php C:\wamp64\ame_backups\ame-backup-YYYYMMDD_HHMMSS.amebackup
+```
+
+The restore verifies the archive authentication and each file checksum, checks that the target database is empty, imports the dump, and verifies the required `schools` table. A failed import may leave partial data in the new target database; do not configure the live application to use that database until the failure has been investigated.
+
+After confirming the restored data and files, configure the application to use the restored database and both printed private-file paths, then restart Apache. Keep the prior live database and files unchanged until the recovered instance has been validated. Record the restore test date and outcome as part of routine operations.
