@@ -16,6 +16,21 @@ $dashboardData = array_merge([
     'documents' => [],
     'auditEvents' => [],
 ], is_array($dashboardData) ? $dashboardData : []);
+$disciplinaryCaseCount = null;
+$disciplinaryPendingCount = 0;
+if ($currentUser['is_admin']) {
+    $disciplinarySummary = ame_db()->query("SELECT COUNT(*) AS total, COALESCE(SUM(dc.status = 'reported'), 0) AS pending
+        FROM disciplinary_cases dc JOIN schools s ON s.id = dc.school_id WHERE s.status = 'active'")->fetch();
+    $disciplinaryCaseCount = (int) ($disciplinarySummary['total'] ?? 0);
+    $disciplinaryPendingCount = (int) ($disciplinarySummary['pending'] ?? 0);
+} elseif ($currentUser['role_code'] === 'PRINCIPAL') {
+    $disciplinaryCountStmt = ame_db()->prepare("SELECT COUNT(*) AS total, COALESCE(SUM(status = 'reported'), 0) AS pending
+        FROM disciplinary_cases WHERE school_id = :school_id");
+    $disciplinaryCountStmt->execute(['school_id' => (int) $currentUser['school_id']]);
+    $disciplinarySummary = $disciplinaryCountStmt->fetch();
+    $disciplinaryCaseCount = (int) ($disciplinarySummary['total'] ?? 0);
+    $disciplinaryPendingCount = (int) ($disciplinarySummary['pending'] ?? 0);
+}
 if (!$currentUser['is_admin']) {
     $dashboardData['schools'] = array_values(array_filter($dashboardData['schools'], static fn(array $school): bool => ($school['code'] ?? '') === $currentUser['school_code']));
     $dashboardData['disputedSchools'] = [];
@@ -37,9 +52,7 @@ if ($currentUser['is_admin']) {
 $displayName = trim($currentUser['first_name'] . ' ' . $currentUser['last_name']);
 $displayRole = $currentUser['role_name'] . ($currentUser['school_name'] ? ' • ' . $currentUser['school_name'] : ' • All Schools');
 $displayInitials = strtoupper(substr($currentUser['first_name'], 0, 1) . substr($currentUser['last_name'], 0, 1));
-$schoolLogoPath = !$currentUser['is_admin'] && $currentUser['school_code'] === 'AME-HS-01'
-    ? ame_app_url('assets/brand/hillside-high.png')
-    : null;
+$schoolLogoPath = ame_app_url('assets/brand/ame-schools-board.png');
 $currentSchoolFilter = $currentUser['is_admin'] ? 'ALL' : $currentUser['school_code'];
 $csrfToken = ame_csrf_token();
 ?>
@@ -334,7 +347,7 @@ $csrfToken = ame_csrf_token();
                     </div>
                 </div>
                 <div>
-                    <label class="block font-semibold text-slate-700 mb-1">Payer / transaction description</label>
+                    <label id="receipt-description-label" for="receipt-description" class="block font-semibold text-slate-700 mb-1">Income description</label>
                     <input type="text" id="receipt-description" maxlength="500" required placeholder="e.g. Term 3 levy payment from parent" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-slate-800 focus:outline-none focus:ring-2 focus:ring-ame-green">
                 </div>
                 <div>
@@ -366,17 +379,8 @@ $csrfToken = ame_csrf_token();
             
             <!-- Brand Identity Header -->
             <div class="h-16 px-5 flex items-center gap-3 border-b border-white/10">
-                <div class="w-9 h-9 rounded-lg bg-white p-1 flex items-center justify-center border border-ame-gold shadow-xs shrink-0">
-                    <?php if ($schoolLogoPath !== null): ?>
-                        <img src="<?php echo htmlspecialchars($schoolLogoPath, ENT_QUOTES, 'UTF-8'); ?>" alt="Hillside High School logo" class="w-full h-full object-contain">
-                    <?php else: ?>
-                        <svg viewBox="0 0 100 110" class="w-full h-full">
-                            <path d="M10 10 H90 V55 C90 82 50 102 50 102 C50 102 10 82 10 55 Z" fill="#0B5D3B" stroke="#0A2540" stroke-width="5"/>
-                            <rect x="10" y="10" width="80" height="16" fill="#B91C1C"/>
-                            <path d="M44 32 H56 V46 H70 V58 H56 V84 H44 V58 H30 V46 H44 Z" fill="#FFFFFF"/>
-                            <path d="M35 72 L65 72 L58 84 L42 84 Z" fill="#C59B27"/>
-                        </svg>
-                    <?php endif; ?>
+                <div class="w-11 h-11 rounded-lg bg-white p-1 flex items-center justify-center border border-ame-gold shadow-xs shrink-0">
+                    <img src="<?php echo htmlspecialchars($schoolLogoPath, ENT_QUOTES, 'UTF-8'); ?>" alt="AME Schools Board logo" class="w-full h-full object-contain">
                 </div>
                 <div class="min-w-0">
                     <div class="flex items-center gap-1.5">
@@ -479,6 +483,17 @@ $csrfToken = ame_csrf_token();
                 <!-- Group 3: OPERATIONS -->
                 <div class="space-y-1">
                     <div class="px-3 pb-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-400/80">Operations</div>
+                    <?php if (in_array($currentUser['role_code'], ['SYSTEM_ADMIN', 'PRINCIPAL', 'TEACHER'], true)): ?>
+                        <button onclick="switchTab('discipline')" data-tab="discipline" class="nav-btn w-full flex items-center gap-3 px-3 py-2 rounded-lg transition hover:bg-white/5 text-left">
+                            <i class="fa-solid fa-clipboard-list w-4 text-center text-rose-300"></i>
+                            <span>Disciplinary cases</span>
+                            <?php if ($disciplinaryPendingCount > 0): ?><span class="ml-auto rounded-full bg-rose-500 px-2 py-0.5 text-[10px] font-bold text-white" aria-label="<?php echo $disciplinaryPendingCount; ?> new reports"><?php echo number_format($disciplinaryPendingCount); ?></span><?php endif; ?>
+                        </button>
+                        <button onclick="switchTab('timetable')" data-tab="timetable" class="nav-btn w-full flex items-center gap-3 px-3 py-2 rounded-lg transition hover:bg-white/5 text-left">
+                            <i class="fa-solid fa-calendar-week w-4 text-center text-sky-300"></i>
+                            <span>Teacher timetable</span>
+                        </button>
+                    <?php endif; ?>
                     <!-- STRICT RBAC: Hidden when role is Secretary -->
                     <?php if ($currentUser['is_admin']): ?>
                         <button id="nav-finance" onclick="toggleAdminFinanceNav()" data-tab="finance" aria-controls="admin-finance-subnav" aria-expanded="false" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg transition hover:bg-white/5 text-left">
@@ -689,7 +704,7 @@ $csrfToken = ame_csrf_token();
                     <?php endif; ?>
 
                     <!-- 4 EXECUTIVE KPI STAT CARDS -->
-                    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 <?php echo $disciplinaryCaseCount !== null ? 'xl:grid-cols-5' : 'xl:grid-cols-4'; ?> gap-4">
                         
                         <!-- KPI 1: Total Enrolment -->
                         <div id="kpi-infrastructure-card" class="bg-white rounded-xl p-5 border border-slate-200 shadow-card">
@@ -700,12 +715,12 @@ $csrfToken = ame_csrf_token();
                                 </span>
                             </div>
                             <div class="mt-3 flex items-baseline justify-between">
-                                <span id="kpi-enrolment" class="font-heading text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums">3,239</span>
+                                <span id="kpi-enrolment" class="font-heading text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums">0</span>
                                 <span class="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
                                     <i class="fa-solid fa-arrow-up text-[9px]"></i> 2026 Roll
                                 </span>
                             </div>
-                            <p id="kpi-enrolment-foot" class="text-xs text-slate-500 mt-2">Across 8 active AME institutions</p>
+                            <p id="kpi-enrolment-foot" class="text-xs text-slate-500 mt-2">Across registered AME institutions</p>
                         </div>
 
                         <!-- KPI 2: Active Teaching Staff -->
@@ -717,12 +732,12 @@ $csrfToken = ame_csrf_token();
                                 </span>
                             </div>
                             <div class="mt-3 flex items-baseline justify-between">
-                                <span id="kpi-teachers" class="font-heading text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums">145</span>
+                                <span id="kpi-teachers" class="font-heading text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums">0</span>
                                 <span id="kpi-ratio-badge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 tabular-nums">
-                                    28:1 Avg Ratio
+                                    Ratio pending
                                 </span>
                             </div>
-                            <p id="kpi-teachers-foot" class="text-xs text-slate-500 mt-2">TSC & Board-registered educators</p>
+                            <p id="kpi-teachers-foot" class="text-xs text-slate-500 mt-2">Registered active teaching staff</p>
                         </div>
 
                         <!-- KPI 3: Infrastructure Portfolio -->
@@ -734,12 +749,12 @@ $csrfToken = ame_csrf_token();
                                 </span>
                             </div>
                             <div class="mt-3 flex items-baseline justify-between">
-                                <span id="kpi-infra-val" class="font-heading text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums">E9.785M</span>
+                                <span id="kpi-infra-val" class="font-heading text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums">Live</span>
                                 <span id="kpi-classrooms-badge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 tabular-nums">
-                                    79 Classrooms
+                                    0 Classrooms
                                 </span>
                             </div>
-                            <p id="kpi-infra-foot" class="text-xs text-slate-500 mt-2">12 Admin blocks • 34 Teacher houses</p>
+                            <p id="kpi-infra-foot" class="text-xs text-slate-500 mt-2">Registered facilities</p>
                         </div>
 
                         <!-- KPI 4: School Levy Collection (STRICTLY HIDDEN FOR SECRETARY) -->
@@ -765,6 +780,16 @@ $csrfToken = ame_csrf_token();
                                     <span id="kpi-levy-target">Target: E34,750</span>
                                 </div>
                             </div>
+                            <?php if ($disciplinaryCaseCount !== null): ?>
+                                <div class="bg-white rounded-xl p-5 border border-slate-200 shadow-card">
+                                    <div class="flex items-center justify-between">
+                                        <span class="text-xs font-semibold text-slate-500">Disciplinary cases</span>
+                                        <span class="w-8 h-8 rounded-lg bg-rose-50 text-rose-700 flex items-center justify-center text-sm"><i class="fa-solid fa-clipboard-list"></i></span>
+                                    </div>
+                                    <div class="mt-3"><span class="font-heading text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums"><?php echo number_format($disciplinaryCaseCount); ?></span></div>
+                                    <button type="button" onclick="switchTab('discipline')" class="mt-2 text-xs font-semibold text-ame-green hover:underline"><?php echo number_format($disciplinaryPendingCount); ?> awaiting review · Open case register</button>
+                                </div>
+                            <?php endif; ?>
                         </div>
                     </div>
 
@@ -865,11 +890,11 @@ $csrfToken = ame_csrf_token();
                         </section>
                     <?php endif; ?>
 
-                    <!-- BOTTOM ROW: QUICK INSTITUTION REGISTRY & AUDIT FEED -->
-                    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                    <!-- BOTTOM ROW: QUICK INSTITUTION REGISTRY -->
+                    <div class="grid grid-cols-1">
                         
                         <!-- Quick Institution Directory -->
-                        <div id="dashboard-registry-panel" class="lg:col-span-7 bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
+                        <div id="dashboard-registry-panel" class="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
                             <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
                                 <div>
                                     <h3 class="font-heading font-bold text-sm text-ame-navy">Institutional Registry Snapshot</h3>
@@ -895,19 +920,6 @@ $csrfToken = ame_csrf_token();
                             </div>
                         </div>
 
-                        <!-- Live System Audit Trail Feed -->
-                        <div id="dashboard-audit-panel" class="lg:col-span-5 bg-white rounded-xl border border-slate-200 shadow-card flex flex-col">
-                            <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-                                <div>
-                                    <h3 class="font-heading font-bold text-sm text-ame-navy">Recent Governance & Audit Activity</h3>
-                                    <p class="text-xs text-slate-500">Immutable accountability log (Section 7.10)</p>
-                                </div>
-                                <button onclick="switchTab('audit')" class="text-xs font-semibold text-ame-navy hover:underline">Full Log</button>
-                            </div>
-                            <div id="dashboard-audit-feed" class="p-4 space-y-3 flex-1 overflow-y-auto max-h-80">
-                                <!-- Populated via JS -->
-                            </div>
-                        </div>
                     </div>
                 </section>
 
@@ -918,7 +930,7 @@ $csrfToken = ame_csrf_token();
                     <div class="bg-white rounded-xl p-5 border border-slate-200 shadow-card flex flex-wrap items-center justify-between gap-4">
                         <div>
                             <h2 class="font-heading font-bold text-lg text-ame-navy">Central Registry of AME Schools</h2>
-                            <p class="text-xs text-slate-500">8 Active Schools (3,239 Learners) and 3 Institutions under Traditional Authority Land Negotiation.</p>
+                            <p class="text-xs text-slate-500">Live central registry of active and disputed school records.</p>
                         </div>
                         <div class="flex flex-wrap items-center gap-2.5">
                             <select id="region-filter" onchange="renderSchoolsDirectory()" class="text-xs border border-slate-300 rounded-lg px-3 py-2 bg-white font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-ame-green">
@@ -1641,7 +1653,7 @@ $csrfToken = ame_csrf_token();
                             <div>
                                 <?php if ($currentUser['is_admin']): ?>
                                     <h2 class="font-heading font-bold text-lg text-ame-navy">Infrastructure Improvement Dossier (E9,785,000)</h2>
-                                    <p class="text-xs text-slate-500">Capital investment breakdown across 79 Classrooms, 12 Admin Blocks, and 34 Teacher Houses.</p>
+                                    <p class="text-xs text-slate-500">Facilities and classroom information from the live system records.</p>
                                 <?php else: ?>
                                     <h2 class="font-heading font-bold text-lg text-ame-navy"><?php echo htmlspecialchars($currentUser['school_name'], ENT_QUOTES, 'UTF-8'); ?> Infrastructure & Facilities</h2>
                                     <p class="text-xs text-slate-500">Showing infrastructure records and project information for your assigned school only.</p>
@@ -1959,7 +1971,7 @@ $csrfToken = ame_csrf_token();
                                 <div>
                                     <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-ame-navy text-ame-gold">Section 9.2 • Super Admin</span>
                                     <h3 class="font-heading font-bold text-sm text-ame-navy mt-2">Mid-Year Conference Consolidated Report</h3>
-                                    <p class="text-xs text-slate-600 mt-1">18th Episcopal District cross-school summary covering all 3,239 learners and E9.78M infrastructure dossier.</p>
+                                    <p class="text-xs text-slate-600 mt-1">Live 18th Episcopal District cross-school summary.</p>
                                 </div>
                                 <button onclick="showToast('Exported Consolidated 2026 Board Report.', 'success')" class="mt-4 w-full py-2 rounded-lg bg-ame-green text-white text-xs font-semibold hover:bg-ame-greenHover transition">
                                     <i class="fa-solid fa-file-pdf mr-1.5"></i> Export Board Report
@@ -1978,6 +1990,112 @@ $csrfToken = ame_csrf_token();
                             </div>
                         </div>
                     </div>
+                    <?php if ($currentUser['is_admin'] || in_array($currentUser['role_code'], ['PRINCIPAL', 'BURSAR'], true)): ?>
+                        <div class="rounded-xl border border-slate-200 bg-white p-5 shadow-card">
+                            <div class="flex flex-wrap items-end justify-between gap-3">
+                                <div>
+                                    <h3 class="font-heading text-base font-bold text-ame-navy">Money In & Out</h3>
+                                    <p class="mt-1 text-xs text-slate-500">Monthly transactions and totals for the selected year or term, from saved finance records.</p>
+                                </div>
+                                <div class="flex flex-wrap items-end gap-2">
+                                    <label class="text-xs font-semibold text-slate-700">Year
+                                        <input id="reports-finance-year" type="number" min="2000" max="2100" value="<?php echo (int) date('Y'); ?>" onchange="loadReportsFinanceAnalytics()" class="mt-1 block w-24 rounded-md border border-slate-300 px-3 py-2 text-xs">
+                                    </label>
+                                    <label class="text-xs font-semibold text-slate-700">Term
+                                        <select id="reports-finance-term" onchange="loadReportsFinanceAnalytics()" class="mt-1 block rounded-md border border-slate-300 bg-white px-3 py-2 text-xs">
+                                            <option value="0">Full year</option>
+                                            <option value="1">Term 1 · Jan–Apr</option>
+                                            <option value="2">Term 2 · May–Aug</option>
+                                            <option value="3">Term 3 · Sep–Dec</option>
+                                        </select>
+                                    </label>
+                                    <?php if ($currentUser['is_admin']): ?>
+                                        <label class="text-xs font-semibold text-slate-700">School
+                                            <select id="reports-finance-school" onchange="loadReportsFinanceAnalytics()" class="mt-1 block rounded-md border border-slate-300 bg-white px-3 py-2 text-xs">
+                                                <option value="ALL">All schools</option>
+                                                <?php foreach ($managedSchools as $managedSchool): ?>
+                                                    <option value="<?php echo htmlspecialchars($managedSchool['code'], ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($managedSchool['name'], ENT_QUOTES, 'UTF-8'); ?></option>
+                                                <?php endforeach; ?>
+                                            </select>
+                                        </label>
+                                    <?php endif; ?>
+                                    <button type="button" onclick="loadReportsFinanceAnalytics()" class="rounded-md bg-ame-green px-3 py-2 text-xs font-semibold text-white">Refresh</button>
+                                    <button type="button" onclick="downloadReportsFinancePdf()" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700"><i class="fa-solid fa-file-pdf mr-1"></i> Download PDF</button>
+                                </div>
+                            </div>
+                            <div class="mt-4 grid gap-3 sm:grid-cols-3">
+                                <div class="rounded-lg border border-emerald-200 bg-emerald-50/50 p-4"><span class="text-xs font-semibold text-emerald-800">Money in</span><div id="reports-finance-income" class="mt-1 text-xl font-bold text-emerald-800">Loading…</div></div>
+                                <div class="rounded-lg border border-rose-200 bg-rose-50/50 p-4"><span class="text-xs font-semibold text-rose-800">Money out</span><div id="reports-finance-expenditure" class="mt-1 text-xl font-bold text-rose-800">Loading…</div></div>
+                                <div class="rounded-lg border border-slate-200 bg-slate-50 p-4"><span class="text-xs font-semibold text-slate-600">Net movement</span><div id="reports-finance-net" class="mt-1 text-xl font-bold text-ame-navy">Loading…</div></div>
+                            </div>
+                            <p id="reports-finance-status" class="mt-3 text-xs text-slate-500" aria-live="polite">Loading finance activity…</p>
+                            <div class="mt-3 h-72"><canvas id="reports-finance-chart" role="img" aria-label="Monthly money in and money out chart"></canvas></div>
+                            <div class="mt-4 overflow-x-auto rounded-lg border border-slate-200">
+                                <table class="w-full text-left text-xs">
+                                    <thead class="bg-slate-50 text-[10px] uppercase text-slate-500"><tr><th class="px-3 py-2">Month</th><th class="px-3 py-2 text-right">Transactions</th><th class="px-3 py-2 text-right">Money in</th><th class="px-3 py-2 text-right">Money out</th><th class="px-3 py-2 text-right">Net</th></tr></thead>
+                                    <tbody id="reports-finance-monthly-body" class="divide-y divide-slate-100"><tr><td colspan="5" class="px-3 py-3 text-slate-500">Monthly totals will appear here.</td></tr></tbody>
+                                </table>
+                            </div>
+                        </div>
+                        <div id="finance-month-transactions-modal" class="fixed inset-0 z-[80] hidden items-center justify-center bg-slate-950/60 p-4" role="dialog" aria-modal="true" aria-labelledby="finance-month-transactions-title" onkeydown="if (event.key === 'Escape') closeFinanceMonthTransactions()">
+                            <button type="button" class="absolute inset-0 h-full w-full cursor-default" aria-label="Close monthly transactions" onclick="closeFinanceMonthTransactions()"></button>
+                            <div class="relative flex max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl">
+                                <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+                                    <div><h3 id="finance-month-transactions-title" class="font-heading text-base font-bold text-ame-navy">Monthly transactions</h3><p id="finance-month-transactions-summary" class="mt-1 text-xs text-slate-500">Select a month to view its records.</p></div>
+                                    <button type="button" onclick="closeFinanceMonthTransactions()" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700">Close</button>
+                                </div>
+                                <form class="flex flex-wrap items-end gap-2 border-b border-slate-100 px-5 py-3" onsubmit="searchFinanceMonthTransactions(event)">
+                                    <label class="min-w-[220px] flex-1 text-xs font-semibold text-slate-700">Search this month
+                                        <input id="finance-month-transactions-search" type="search" maxlength="100" placeholder="Category, description, or reference" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-xs">
+                                    </label>
+                                    <button type="submit" class="rounded-md bg-ame-navy px-3 py-2 text-xs font-semibold text-white">Search</button>
+                                </form>
+                                <div class="min-h-0 flex-1 overflow-auto">
+                                    <table class="w-full text-left text-xs">
+                                        <thead class="sticky top-0 bg-slate-50 text-[10px] uppercase text-slate-500"><tr><th class="px-4 py-3">Full date</th><th class="px-4 py-3">School</th><th class="px-4 py-3">Type</th><th class="px-4 py-3">Category</th><th class="px-4 py-3">Description</th><th class="px-4 py-3 text-right">Amount</th><th class="px-4 py-3">Reference</th></tr></thead>
+                                        <tbody id="finance-month-transactions-body" class="divide-y divide-slate-100"><tr><td colspan="7" class="px-4 py-5 text-slate-500">Choose a month to view its transactions.</td></tr></tbody>
+                                    </table>
+                                </div>
+                                <div class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-5 py-3">
+                                    <p id="finance-month-transactions-page-status" class="text-xs text-slate-500" aria-live="polite"></p>
+                                    <div class="flex gap-2"><button id="finance-month-transactions-previous" type="button" onclick="changeFinanceMonthTransactionsPage(-1)" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700">Previous</button><button id="finance-month-transactions-next" type="button" onclick="changeFinanceMonthTransactionsPage(1)" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700">Next</button></div>
+                                </div>
+                            </div>
+                        </div>
+                    <?php endif; ?>
+                    <?php if ($currentUser['is_admin'] || $currentUser['role_code'] === 'PRINCIPAL'): ?>
+                        <div class="rounded-xl border border-slate-200 bg-white p-5 shadow-card">
+                            <div class="flex flex-wrap items-end justify-between gap-3">
+                                <div class="max-w-2xl">
+                                    <h3 class="font-heading text-base font-bold text-ame-navy">Comprehensive School Overview</h3>
+                                    <p class="mt-1 text-xs text-slate-500">A principal's report combining class enrolment, learner movement, attendance, assessments, disciplinary cases, staff, facilities, and recorded money in and out.</p>
+                                </div>
+                                <div class="flex flex-wrap items-end gap-2">
+                                    <?php if ($currentUser['is_admin']): ?>
+                                        <label class="text-xs font-semibold text-slate-700">School
+                                            <select id="overview-school" class="mt-1 block rounded-md border border-slate-300 bg-white px-3 py-2 text-xs">
+                                                <option value="">Choose a school</option>
+                                                <?php foreach ($managedSchools as $managedSchool): ?>
+                                                    <option value="<?php echo htmlspecialchars($managedSchool['code'], ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($managedSchool['name'], ENT_QUOTES, 'UTF-8'); ?></option>
+                                                <?php endforeach; ?>
+                                            </select>
+                                        </label>
+                                    <?php endif; ?>
+                                    <label class="text-xs font-semibold text-slate-700">Year
+                                        <input id="overview-year" type="number" min="2000" max="2100" value="<?php echo (int) date('Y'); ?>" class="mt-1 block w-24 rounded-md border border-slate-300 px-3 py-2 text-xs">
+                                    </label>
+                                    <label class="text-xs font-semibold text-slate-700">Term
+                                        <select id="overview-term" class="mt-1 block rounded-md border border-slate-300 bg-white px-3 py-2 text-xs"><option value="1">Term 1</option><option value="2">Term 2</option><option value="3">Term 3</option></select>
+                                    </label>
+                                    <button type="button" onclick="loadSchoolOverview()" class="rounded-md bg-ame-green px-4 py-2 text-xs font-semibold text-white hover:bg-ame-greenHover">Generate report</button>
+                                    <button type="button" onclick="printSchoolOverview()" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700">Print / Save PDF</button>
+                                </div>
+                            </div>
+                            <div id="school-overview-result" class="mt-4" aria-live="polite">
+                                <p class="rounded-lg bg-slate-50 p-4 text-xs text-slate-500">Choose a year and term, then generate the school overview.</p>
+                            </div>
+                        </div>
+                    <?php endif; ?>
                     <?php if (in_array($currentUser['role_code'], ['PRINCIPAL', 'SECRETARY'], true)): ?>
                         <div class="rounded-xl border border-slate-200 bg-white shadow-card overflow-hidden">
                             <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
@@ -2036,12 +2154,12 @@ $csrfToken = ame_csrf_token();
                                 <label class="text-xs font-semibold text-slate-700">School<select name="school_id" required class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2"><option value="">Select school</option><?php foreach ($managedSchools as $managedSchool): ?><option value="<?php echo (int) $managedSchool['id']; ?>"><?php echo htmlspecialchars($managedSchool['name'], ENT_QUOTES, 'UTF-8'); ?></option><?php endforeach; ?></select></label>
                             <?php endif; ?>
                             <label class="text-xs font-semibold text-slate-700">Document title<input name="title" maxlength="255" required placeholder="e.g. Child Safeguarding Policy" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></label>
-                            <label class="text-xs font-semibold text-slate-700">Category<select name="category" required class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2"><option>Policy</option><option>Governance</option><option>Foundation</option><option>Infrastructure</option><?php if (in_array($currentUser['role_code'], ['SYSTEM_ADMIN', 'PRINCIPAL', 'BURSAR'], true)): ?><option>Financial</option><?php endif; ?><?php if ($currentUser['is_admin']): ?><option>Vacancy Declaration</option><option>Teacher Transfer</option><?php endif; ?></select></label>
-                            <label class="text-xs font-semibold text-slate-700">Search tags (comma-separated)<input name="tags" maxlength="500" placeholder="safeguarding, staff, 2026" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></label>
+                            <label class="text-xs font-semibold text-slate-700">Category<select name="category" required class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2"><option>Policy</option><option>Governance</option><option>Foundation</option><option>Infrastructure</option><option>School Report</option><option>School Information</option><?php if (in_array($currentUser['role_code'], ['SYSTEM_ADMIN', 'PRINCIPAL', 'BURSAR'], true)): ?><option>Financial</option><?php endif; ?><?php if ($currentUser['is_admin']): ?><option>Vacancy Declaration</option><option>Teacher Transfer</option><?php endif; ?></select></label>
+                            <label class="text-xs font-semibold text-slate-700">Search tags (comma-separated)<input name="tags" maxlength="500" placeholder="school report, term 2, 2026" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></label>
                             <label class="text-xs font-semibold text-slate-700">Expiry date (optional)<input name="expires_on" type="date" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></label>
-                            <label class="text-xs font-semibold text-slate-700 sm:col-span-2 lg:col-span-1">PDF or image (max 10 MB after optimization)<input id="document-upload-file" name="document" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" required onchange="prepareDocumentFile(event)" class="mt-1 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs"></label>
+                            <label class="text-xs font-semibold text-slate-700 sm:col-span-2 lg:col-span-1">PDF, Word document, or image (max 10 MB)<input id="document-upload-file" name="document" type="file" accept=".pdf,.docx,.jpg,.jpeg,.png,.webp,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png,image/webp" required onchange="prepareDocumentFile(event)" class="mt-1 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs"></label>
                         </div>
-                        <p id="document-upload-file-status" class="mt-2 text-[11px] text-slate-500" aria-live="polite">PDFs are stored unchanged; images are optimized while preserving their format.</p>
+                        <p id="document-upload-file-status" class="mt-2 text-[11px] text-slate-500" aria-live="polite">PDFs and Word documents are stored unchanged; images are optimized while preserving their format.</p>
                         <div class="mt-3 flex flex-wrap items-center gap-3">
                             <button type="submit" class="rounded-md bg-ame-green px-4 py-2 text-xs font-bold text-white">Save to Repository</button>
                             <button type="button" onclick="toggleDocumentUpload()" class="rounded-md border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700">Cancel</button>
@@ -2055,6 +2173,8 @@ $csrfToken = ame_csrf_token();
                     </div>
                     <div class="flex flex-wrap gap-2" role="tablist" aria-label="Document categories">
                         <button type="button" role="tab" aria-selected="true" data-document-category="All" onclick="filterDocumentsCategory('All')" class="document-category-tab rounded-lg border border-ame-green bg-ame-green px-3 py-2 text-xs font-semibold text-white">All Documents</button>
+                        <button type="button" role="tab" aria-selected="false" data-document-category="School Report" onclick="filterDocumentsCategory('School Report')" class="document-category-tab rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:border-emerald-300">School Reports</button>
+                        <button type="button" role="tab" aria-selected="false" data-document-category="School Information" onclick="filterDocumentsCategory('School Information')" class="document-category-tab rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:border-emerald-300">School Information</button>
                         <button type="button" role="tab" aria-selected="false" data-document-category="Vacancy Declaration" onclick="filterDocumentsCategory('Vacancy Declaration')" class="document-category-tab rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:border-emerald-300">Vacancy Declarations</button>
                         <button type="button" role="tab" aria-selected="false" data-document-category="Teacher Transfer" onclick="filterDocumentsCategory('Teacher Transfer')" class="document-category-tab rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:border-emerald-300">Teacher Transfers</button>
                     </div>
@@ -2277,6 +2397,84 @@ $csrfToken = ame_csrf_token();
                     </section>
                 <?php endif; ?>
 
+                <?php if (in_array($currentUser['role_code'], ['SYSTEM_ADMIN', 'PRINCIPAL', 'TEACHER'], true)): ?>
+                    <section id="view-discipline" class="view-section hidden space-y-5">
+                        <div class="rounded-xl border border-slate-200 bg-white p-5 shadow-card">
+                            <h2 class="font-heading text-lg font-bold text-ame-navy">Disciplinary cases</h2>
+                            <p class="mt-1 text-xs text-slate-600">Teacher reports are added to the principal’s case register and the linked parent/guardian portal for the family to see when they sign in. Write a factual, respectful account and avoid confidential counseling or medical details.</p>
+                        </div>
+                        <?php if ($currentUser['role_code'] === 'TEACHER'): ?>
+                            <form id="disciplinary-case-form" onsubmit="submitDisciplinaryCase(event)" class="rounded-xl border border-rose-200 bg-white p-5 shadow-card">
+                                <h3 class="font-heading text-sm font-bold text-ame-navy">Report a case</h3>
+                                <div class="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                                    <label class="text-xs font-semibold text-slate-700">Academic year<input id="disciplinary-report-year" name="year" type="number" min="2000" max="2100" value="<?php echo (int) date('Y'); ?>" required onchange="loadDisciplinaryCases()" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></label>
+                                    <label class="text-xs font-semibold text-slate-700">Term<select id="disciplinary-report-term" name="term" required onchange="loadDisciplinaryCases()" class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2"><option value="1"<?php echo min(3, (int) ceil((int) date('n') / 4)) === 1 ? ' selected' : ''; ?>>Term 1</option><option value="2"<?php echo min(3, (int) ceil((int) date('n') / 4)) === 2 ? ' selected' : ''; ?>>Term 2</option><option value="3"<?php echo min(3, (int) ceil((int) date('n') / 4)) === 3 ? ' selected' : ''; ?>>Term 3</option></select></label>
+                                    <label class="text-xs font-semibold text-slate-700">Incident date<input name="incident_date" type="date" max="<?php echo date('Y-m-d'); ?>" value="<?php echo date('Y-m-d'); ?>" required class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></label>
+                                    <label class="text-xs font-semibold text-slate-700">Incident type<select name="incident_type" required class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2"><option value="">Select type</option><option value="bullying">Bullying</option><option value="fighting">Fighting</option><option value="disruption">Class disruption</option><option value="property_damage">Property damage</option><option value="substance_use">Substance-related concern</option><option value="attendance">Attendance</option><option value="other">Other</option></select></label>
+                                    <label class="text-xs font-semibold text-slate-700 sm:col-span-2">Student<select id="disciplinary-student" name="student_id" required onchange="updateDisciplinaryClasses()" class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2"><option value="">Loading your class learners…</option></select></label>
+                                    <label class="text-xs font-semibold text-slate-700 sm:col-span-2">Class<select id="disciplinary-class" name="class_name" required class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2"><option value="">Select a student first</option></select></label>
+                                    <label class="text-xs font-semibold text-slate-700 sm:col-span-2 lg:col-span-4">What happened?<textarea name="description" maxlength="2000" rows="3" required placeholder="Describe the incident factually." class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></textarea></label>
+                                    <label class="text-xs font-semibold text-slate-700 sm:col-span-2 lg:col-span-4">Immediate action taken <span class="font-normal text-slate-500">(optional)</span><textarea name="action_taken" maxlength="1000" rows="2" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></textarea></label>
+                                </div>
+                                <div class="mt-3 flex flex-wrap items-center gap-3"><button id="disciplinary-submit-button" class="rounded-md bg-rose-700 px-4 py-2 text-xs font-bold text-white">Send report</button><span id="disciplinary-report-status" class="text-xs text-slate-600" aria-live="polite"></span></div>
+                            </form>
+                        <?php endif; ?>
+                        <div class="rounded-xl border border-slate-200 bg-white shadow-card">
+                            <div class="flex flex-wrap items-end justify-between gap-3 border-b border-slate-100 px-5 py-4">
+                                <div><h3 class="font-heading text-sm font-bold text-ame-navy"><?php echo $currentUser['role_code'] === 'TEACHER' ? 'My submitted reports' : 'School disciplinary register'; ?></h3><p class="mt-1 text-xs text-slate-500">Each case is saved against its learner, class, academic year, and term.</p></div>
+                                <div class="flex flex-wrap items-end gap-2">
+                                    <?php if ($currentUser['is_admin']): ?>
+                                        <label class="text-xs font-semibold text-slate-700">School<select id="disciplinary-school-filter" onchange="loadDisciplinaryCases()" class="mt-1 block rounded-md border border-slate-300 bg-white px-3 py-2 text-xs"><option value="ALL">All schools</option><?php foreach ($managedSchools as $managedSchool): ?><option value="<?php echo htmlspecialchars($managedSchool['code'], ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($managedSchool['name'], ENT_QUOTES, 'UTF-8'); ?></option><?php endforeach; ?></select></label>
+                                    <?php endif; ?>
+                                    <?php if ($currentUser['role_code'] !== 'TEACHER'): ?>
+                                        <label class="text-xs font-semibold text-slate-700">Year<input id="disciplinary-filter-year" type="number" min="2000" max="2100" value="<?php echo (int) date('Y'); ?>" onchange="loadDisciplinaryCases()" class="mt-1 block w-24 rounded-md border border-slate-300 px-3 py-2 text-xs"></label>
+                                        <label class="text-xs font-semibold text-slate-700">Term<select id="disciplinary-filter-term" onchange="loadDisciplinaryCases()" class="mt-1 block rounded-md border border-slate-300 bg-white px-3 py-2 text-xs"><option value="0">All terms</option><option value="1">Term 1</option><option value="2">Term 2</option><option value="3">Term 3</option></select></label>
+                                    <?php endif; ?>
+                                    <button type="button" onclick="loadDisciplinaryCases()" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700">Refresh</button>
+                                </div>
+                            </div>
+                            <div id="disciplinary-summary" class="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4"></div>
+                            <div class="overflow-x-auto"><table class="w-full text-left text-xs"><thead class="bg-slate-50 text-[10px] uppercase text-slate-500"><tr><th class="px-4 py-3">Incident date</th><th class="px-4 py-3">Student / school</th><th class="px-4 py-3">Type</th><th class="px-4 py-3">Class / teacher</th><th class="px-4 py-3">Report and action</th><th class="px-4 py-3">Status</th><th class="px-4 py-3">Review</th></tr></thead><tbody id="disciplinary-cases-body" class="divide-y divide-slate-100"><tr><td colspan="7" class="px-4 py-4 text-slate-500">Loading disciplinary cases…</td></tr></tbody></table></div>
+                            <div class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-5 py-3"><p id="disciplinary-page-status" class="text-xs text-slate-500" aria-live="polite"></p><div class="flex gap-2"><button id="disciplinary-previous" type="button" onclick="changeDisciplinaryCasesPage(-1)" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700">Previous</button><button id="disciplinary-next" type="button" onclick="changeDisciplinaryCasesPage(1)" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700">Next</button></div></div>
+                        </div>
+                    </section>
+
+                    <section id="view-timetable" class="view-section hidden space-y-5">
+                        <div class="rounded-xl border border-slate-200 bg-white p-5 shadow-card">
+                            <div class="flex flex-wrap items-end justify-between gap-3">
+                                <div><h2 class="font-heading text-lg font-bold text-ame-navy"><?php echo $currentUser['role_code'] === 'TEACHER' ? 'My weekly timetable' : 'Teacher timetables'; ?></h2><p class="mt-1 text-xs text-slate-600">A weekly schedule for the selected school year and term, Monday to Saturday.<?php echo $currentUser['role_code'] === 'PRINCIPAL' ? ' This view is read-only; contact a system administrator to request changes.' : ''; ?></p></div>
+                                <div class="flex flex-wrap items-end gap-2">
+                                    <?php if ($currentUser['is_admin']): ?>
+                                        <label class="text-xs font-semibold text-slate-700">School<select id="timetable-school" onchange="loadTeacherTimetable()" class="mt-1 block min-w-48 rounded-md border border-slate-300 bg-white px-3 py-2"><option value="">Choose school</option><?php foreach ($managedSchools as $managedSchool): ?><option value="<?php echo (int) $managedSchool['id']; ?>"><?php echo htmlspecialchars($managedSchool['name'], ENT_QUOTES, 'UTF-8'); ?></option><?php endforeach; ?></select></label>
+                                    <?php endif; ?>
+                                    <label class="text-xs font-semibold text-slate-700">Year<input id="timetable-year" type="number" min="2000" max="2100" value="<?php echo (int) date('Y'); ?>" onchange="loadTeacherTimetable()" class="mt-1 block w-24 rounded-md border border-slate-300 px-3 py-2"></label>
+                                    <label class="text-xs font-semibold text-slate-700">Term<select id="timetable-term" onchange="loadTeacherTimetable()" class="mt-1 block rounded-md border border-slate-300 bg-white px-3 py-2"><option value="1"<?php echo min(3, (int) ceil((int) date('n') / 4)) === 1 ? ' selected' : ''; ?>>Term 1</option><option value="2"<?php echo min(3, (int) ceil((int) date('n') / 4)) === 2 ? ' selected' : ''; ?>>Term 2</option><option value="3"<?php echo min(3, (int) ceil((int) date('n') / 4)) === 3 ? ' selected' : ''; ?>>Term 3</option></select></label>
+                                </div>
+                            </div>
+                            <p id="timetable-status" class="mt-3 text-xs text-slate-500" aria-live="polite">Choose a year and term to load the timetable.</p>
+                        </div>
+                        <?php if ($currentUser['is_admin']): ?>
+                            <form id="timetable-entry-form" onsubmit="saveTimetableEntry(event)" class="rounded-xl border border-sky-200 bg-white p-5 shadow-card">
+                                <h3 id="timetable-form-title" class="font-heading text-sm font-bold text-ame-navy">Add weekly period</h3>
+                                <input id="timetable-entry-id" name="entry_id" type="hidden" value="0">
+                                <div class="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                                    <label class="text-xs font-semibold text-slate-700">Teacher<select id="timetable-teacher" name="staff_member_id" required class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2"><option value="">Choose school first</option></select></label>
+                                    <label class="text-xs font-semibold text-slate-700">Day<select name="day_of_week" required class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2"><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option></select></label>
+                                    <label class="text-xs font-semibold text-slate-700">Start time<input name="starts_at" type="time" required class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></label>
+                                    <label class="text-xs font-semibold text-slate-700">End time<input name="ends_at" type="time" required class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></label>
+                                    <label class="text-xs font-semibold text-slate-700">Subject<input name="subject" maxlength="120" required class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></label>
+                                    <label class="text-xs font-semibold text-slate-700">Class / form<input name="class_name" maxlength="80" required class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></label>
+                                    <label class="text-xs font-semibold text-slate-700">Room <span class="font-normal text-slate-500">(optional)</span><input name="room" maxlength="80" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></label>
+                                </div>
+                                <div class="mt-3 flex flex-wrap items-center gap-3"><button id="timetable-save-button" class="rounded-md bg-ame-green px-4 py-2 text-xs font-bold text-white">Save period</button><button id="timetable-cancel-edit" type="button" onclick="resetTimetableForm()" class="hidden rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700">Cancel edit</button><span id="timetable-form-status" class="text-xs text-slate-600" aria-live="polite"></span></div>
+                            </form>
+                        <?php endif; ?>
+                        <div class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-card">
+                            <div class="overflow-x-auto"><table class="w-full text-left text-xs"><thead class="bg-slate-50 text-[10px] uppercase text-slate-500"><tr><th class="px-4 py-3">Day</th><th class="px-4 py-3">Time</th><th class="px-4 py-3">Teacher</th><th class="px-4 py-3">Subject</th><th class="px-4 py-3">Class</th><th class="px-4 py-3">Room</th><th class="px-4 py-3">Actions</th></tr></thead><tbody id="timetable-entries-body" class="divide-y divide-slate-100"><tr><td colspan="7" class="px-4 py-4 text-slate-500">Select a school, year, and term to view the timetable.</td></tr></tbody></table></div>
+                        </div>
+                    </section>
+                <?php endif; ?>
+
             </main>
         </div>
     </div>
@@ -2328,25 +2526,12 @@ $csrfToken = ame_csrf_token();
                     action: event.action,
                     outcome: event.outcome
                 }));
-                renderDashboardAuditFeed();
                 renderAuditTable();
             } catch (error) {
                 auditLoadError = error instanceof Error ? error.message : 'Audit events could not be loaded.';
                 auditEvents = [];
-                renderDashboardAuditFeed();
                 renderAuditTable();
             }
-        }
-
-        function renderDashboardAuditFeed() {
-            const feed = document.getElementById('dashboard-audit-feed');
-            if (!feed) return;
-            if (auditLoadError) {
-                feed.innerHTML = `<div class="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">Audit activity could not be loaded: ${escapeHTML(auditLoadError)}</div>`;
-                return;
-            }
-            feed.innerHTML = auditEvents.length ? auditEvents.slice(0, 5).map(event => `
-                <div class="rounded-lg border border-slate-200 p-3"><div class="flex items-center justify-between gap-2"><span class="font-semibold text-slate-800">${escapeHTML(event.actor)}${event.role ? ` · ${escapeHTML(event.role)}` : ''}</span><span class="text-[10px] text-slate-400">${escapeHTML(event.time)}</span></div><div class="mt-1 text-[11px] text-slate-500">${escapeHTML(event.scope)} • ${escapeHTML(event.module)}</div><div class="mt-1 text-xs text-slate-700">${escapeHTML(event.detail)}</div></div>`).join('') : '<div class="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-500">No audit activity recorded yet.</div>';
         }
 
         // 2. APPLICATION STATE
@@ -2662,11 +2847,11 @@ $csrfToken = ame_csrf_token();
             const isSuperAdmin = currentRole === 'system_admin';
 
             const roleTabs = {
-                system_admin: ['dashboard', 'gis', 'schools', 'students', 'staff', 'finance', 'meetings', 'infrastructure', 'reports', 'documents', 'audit', 'users'],
-                principal: ['dashboard', 'gis', 'schools', 'students', 'staff', 'finance', 'meetings', 'infrastructure', 'reports', 'documents', 'audit', 'users'],
+                system_admin: ['dashboard', 'gis', 'schools', 'students', 'staff', 'finance', 'meetings', 'infrastructure', 'discipline', 'timetable', 'reports', 'documents', 'audit', 'users'],
+                principal: ['dashboard', 'gis', 'schools', 'students', 'staff', 'finance', 'meetings', 'infrastructure', 'discipline', 'timetable', 'reports', 'documents', 'audit', 'users'],
                 bursar: ['dashboard', 'finance', 'reports', 'documents'],
                 secretary: ['dashboard', 'schools', 'students', 'meetings', 'staff', 'reports', 'documents'],
-                teacher: ['dashboard', 'my-class', 'class-list', 'attendance', 'meetings', 'documents']
+                teacher: ['dashboard', 'my-class', 'class-list', 'attendance', 'discipline', 'timetable', 'meetings', 'documents']
             };
             const allowedTabs = roleTabs[currentRole] || ['dashboard'];
             updateAdminNavSelections();
@@ -2682,7 +2867,6 @@ $csrfToken = ame_csrf_token();
             document.getElementById('kpi-infrastructure-card').classList.toggle('hidden', !['system_admin', 'principal'].includes(currentRole));
             document.getElementById('chart-enrolment-wrapper').classList.toggle('hidden', currentRole === 'bursar');
             document.getElementById('dashboard-registry-panel').classList.toggle('hidden', currentRole === 'bursar');
-            document.getElementById('dashboard-audit-panel').classList.toggle('hidden', !['system_admin', 'principal'].includes(currentRole));
 
             // Toggle Financial UI (Section 6.1 & 12)
             document.getElementById('nav-finance').classList.toggle('hidden', !hasFinance);
@@ -3355,7 +3539,7 @@ $csrfToken = ame_csrf_token();
                 const result = await response.json();
                 if (!response.ok || !result.success) throw new Error(result.message || 'Finance report could not be loaded.');
                 body.innerHTML = result.rows.length ? result.rows.map(row => `
-                    <tr><td class="px-4 py-3 whitespace-nowrap">${escapeHTML(row.transaction_date)}</td><td class="px-4 py-3">${escapeHTML(row.school)}</td><td class="px-4 py-3"><span class="rounded-full px-2 py-1 text-[10px] font-bold ${row.transaction_type === 'expenditure' ? 'bg-rose-50 text-rose-800' : 'bg-emerald-50 text-emerald-800'}">${row.transaction_type === 'expenditure' ? 'Money out' : 'Money in'}</span> / ${escapeHTML(row.category)}</td><td class="px-4 py-3">${escapeHTML(row.description)}</td><td class="px-4 py-3 text-right font-mono ${row.transaction_type === 'expenditure' ? 'text-rose-700' : 'text-emerald-700'}">${row.transaction_type === 'expenditure' ? '-' : '+'}${escapeHTML(row.currency)} ${Number(row.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td><td class="px-4 py-3">${escapeHTML(row.reference_number)}</td></tr>
+                    <tr><td class="px-4 py-3 whitespace-nowrap">${escapeHTML(row.transaction_date)}</td><td class="px-4 py-3">${escapeHTML(row.school)}</td><td class="px-4 py-3"><span class="rounded-full px-2 py-1 text-[10px] font-bold ${row.transaction_type === 'expenditure' ? 'bg-rose-50 text-rose-800' : 'bg-emerald-50 text-emerald-800'}">${row.transaction_type === 'expenditure' ? 'Money out' : 'Money in'}</span> / ${escapeHTML(row.category)}</td><td class="px-4 py-3">${escapeHTML(row.description || 'Description not recorded')}</td><td class="px-4 py-3 text-right font-mono ${row.transaction_type === 'expenditure' ? 'text-rose-700' : 'text-emerald-700'}">${row.transaction_type === 'expenditure' ? '-' : '+'}${escapeHTML(row.currency)} ${Number(row.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td><td class="px-4 py-3">${escapeHTML(row.reference_number)}</td></tr>
                 `).join('') : '<tr><td colspan="6" class="px-4 py-4 text-slate-500">No transactions recorded for this period.</td></tr>';
                 document.getElementById('finance-report-summary').textContent = `${result.count} transactions • Income E${Number(result.income).toLocaleString()} • Expenditure E${Number(result.expenditure).toLocaleString()}`;
                 document.getElementById('fin-total-income').textContent = `E${Number(result.income).toLocaleString()}`;
@@ -3396,7 +3580,7 @@ $csrfToken = ame_csrf_token();
                         <td class="whitespace-nowrap px-4 py-3">${escapeHTML(row.transaction_date)}</td>
                         <td class="px-4 py-3 font-semibold text-slate-700">${escapeHTML(row.school)}</td>
                         <td class="px-4 py-3"><span class="rounded-full ${row.receipt_type === 'School Levy' ? 'bg-emerald-50 text-emerald-800' : 'bg-sky-50 text-sky-800'} px-2 py-1 text-[10px] font-bold">${escapeHTML(row.receipt_type)}</span></td>
-                        <td class="max-w-xs px-4 py-3">${escapeHTML(row.description || '—')}</td>
+                        <td class="max-w-xs px-4 py-3">${escapeHTML(row.description || 'Description not recorded')}</td>
                         <td class="whitespace-nowrap px-4 py-3 text-right font-mono font-semibold tabular-nums">${escapeHTML(row.currency || 'SZL')} ${Number(row.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                         <td class="px-4 py-3">${escapeHTML(row.reference_number || '—')}</td>
                         <td class="px-4 py-3">${escapeHTML(row.payment_channel || 'Not recorded')}</td>
@@ -3429,7 +3613,7 @@ $csrfToken = ame_csrf_token();
                         <td class="px-4 py-3 font-semibold text-slate-700">${escapeHTML(row.school)}</td>
                         <td class="px-4 py-3"><span class="rounded-full ${row.receipt_type === 'School Levy' ? 'bg-emerald-50 text-emerald-800' : 'bg-sky-50 text-sky-800'} px-2 py-1 text-[10px] font-bold">${escapeHTML(row.receipt_type)}</span></td>
                         <td class="px-4 py-3">${escapeHTML(row.payment_channel || 'Not available')}</td>
-                        <td class="max-w-xs px-4 py-3">${escapeHTML(row.description || '-')}</td>
+                        <td class="max-w-xs px-4 py-3">${escapeHTML(row.description || 'Description not recorded')}</td>
                         <td class="whitespace-nowrap px-4 py-3 text-right font-mono font-semibold tabular-nums">${escapeHTML(row.currency)} ${Number(row.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                         <td class="px-4 py-3">${escapeHTML(row.reference_number || '-')}</td>
                         <td class="whitespace-nowrap px-4 py-3 text-slate-500">${escapeHTML(row.recorded_at || '-')}</td>
@@ -3484,16 +3668,17 @@ $csrfToken = ame_csrf_token();
             if (currentSchoolFilter === 'ALL') {
                 document.getElementById('dash-heading').textContent = 'AME Schools Board School Overview';
                 document.getElementById('kpi-enrolment-foot').textContent = 'Across all registered AME institutions';
-                document.getElementById('kpi-ratio-badge').textContent = '28:1 Avg Ratio';
-                document.getElementById('kpi-infra-val').textContent = 'E9.785M';
-                document.getElementById('kpi-infra-foot').textContent = '12 Admin blocks • 34 Teacher houses';
+                const ratio = teachers > 0 ? `${Math.round(enrolment / teachers)}:1 Avg Ratio` : 'N/A Avg Ratio';
+                document.getElementById('kpi-ratio-badge').textContent = ratio;
+                document.getElementById('kpi-infra-val').textContent = 'Live';
+                document.getElementById('kpi-infra-foot').textContent = 'Registered facilities across active schools';
             } else {
                 const s = scoped[0] || SCHOOLS.find(school => school.code === CURRENT_USER.schoolCode);
                 if (!s) return;
                 document.getElementById('dash-heading').textContent = `${s.name} — School Overview`;
                 document.getElementById('kpi-enrolment-foot').textContent = `${s.region} Region • ${s.inkhundla} Inkhundla`;
                 document.getElementById('kpi-ratio-badge').textContent = `${s.ratio} Ratio`;
-                document.getElementById('kpi-infra-val').textContent = s.id === 'hillside_high' ? 'E2.274M' : 'E303K+';
+                document.getElementById('kpi-infra-val').textContent = 'Live';
                 document.getElementById('kpi-infra-foot').textContent = `${s.setting} • Code: ${s.code}`;
             }
 
@@ -3609,19 +3794,6 @@ $csrfToken = ame_csrf_token();
                 </tr>
             `).join('');
 
-            const feed = document.getElementById('dashboard-audit-feed');
-            feed.innerHTML = auditEvents.slice(0, 5).map(ev => `
-                <div class="flex items-start gap-3 p-2.5 rounded-lg bg-slate-50/80 border border-slate-100">
-                    <div class="w-2 h-2 rounded-full bg-ame-green mt-1.5 shrink-0"></div>
-                    <div class="min-w-0 flex-1">
-                        <div class="flex items-center justify-between gap-2">
-                            <span class="text-[11px] font-bold text-ame-navy truncate">${ev.actor}</span>
-                            <span class="text-[10px] font-mono text-slate-400 shrink-0">${ev.time.split(' ')[1]}</span>
-                        </div>
-                        <p class="text-xs text-slate-600 mt-0.5 leading-snug">${ev.detail}</p>
-                    </div>
-                </div>
-            `).join('');
         }
 
         function renderSchoolsDirectory() {
@@ -4977,13 +5149,20 @@ $csrfToken = ame_csrf_token();
                     : (daysToExpiry < 0 ? 'border-rose-200 bg-rose-50 text-rose-700' : (daysToExpiry <= 30 ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-slate-200 bg-slate-50 text-slate-600'));
                 const canVerify = currentRole === 'system_admin' || currentRole === 'principal' || (currentRole === 'bursar' && doc.restrictedFinance);
                 const tags = String(doc.tags || '').split(',').map(tag => tag.trim()).filter(Boolean);
-                const fileType = doc.media_type === 'application/pdf' ? 'PDF' : doc.media_type.replace('image/', '').toUpperCase();
+                const fileType = doc.media_type === 'application/pdf'
+                    ? 'PDF'
+                    : (doc.media_type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+                        ? 'Word document'
+                        : doc.media_type.replace('image/', '').toUpperCase());
+                const fileIcon = doc.restrictedFinance
+                    ? 'fa-file-invoice-dollar'
+                    : (doc.media_type === 'application/pdf' ? 'fa-file-pdf' : (doc.media_type.startsWith('image/') ? 'fa-file-image' : 'fa-file-word'));
                 return `
                     <article class="bg-white p-4 rounded-xl border ${doc.restrictedFinance ? 'border-amber-200 bg-amber-50/20' : 'border-slate-200'} shadow-card">
                         <div class="flex items-start justify-between gap-3">
                             <div class="flex min-w-0 items-center gap-3">
                                 <div class="w-10 h-10 rounded-lg ${doc.restrictedFinance ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-ame-navy'} flex items-center justify-center shrink-0">
-                                    <i class="fa-solid ${doc.restrictedFinance ? 'fa-file-invoice-dollar' : (doc.media_type === 'application/pdf' ? 'fa-file-pdf' : 'fa-file-image')} text-base"></i>
+                                    <i class="fa-solid ${fileIcon} text-base"></i>
                                 </div>
                                 <div class="min-w-0">
                                     <div class="font-bold text-xs text-ame-navy break-words">${escapeHTML(doc.title || doc.filename)}</div>
@@ -5046,8 +5225,8 @@ $csrfToken = ame_csrf_token();
                     <td class="py-3 px-4 font-mono text-[11px] text-slate-500 whitespace-nowrap">${escapeHTML(ev.time || '')}</td>
                     <td class="py-3 px-4 font-bold text-ame-navy">${escapeHTML(ev.actor || 'System')}${ev.role ? `<span class="ml-1 font-normal text-slate-500">${escapeHTML(ev.role)}</span>` : ''}</td>
                     <td class="py-3 px-4 font-medium text-ame-green">${escapeHTML(ev.scope || 'All Schools')}</td>
-                    <td class="py-3 px-4"><span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[11px]">${escapeHTML(ev.module || '')}</span></td>
-                    <td class="py-3 px-4"><span class="px-2 py-0.5 rounded ${ev.outcome === 'success' ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-800'} font-mono text-[11px]">${escapeHTML(ev.outcome || 'unknown')}</span></td>
+                    <td class="py-3 px-4"><span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px]">${escapeHTML(ev.module || '')}</span></td>
+                    <td class="py-3 px-4"><span class="px-2 py-0.5 rounded ${ev.outcome === 'success' ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-800'} text-[11px]">${escapeHTML(ev.outcome === 'success' ? 'Successful' : ev.outcome === 'denied' ? 'Not allowed' : ev.outcome === 'failed' ? 'Failed' : 'Recorded')}</span></td>
                     <td class="py-3 px-4 text-slate-700">${escapeHTML(ev.detail || '')}</td>
                 </tr>
             `).join('') : '<tr><td colspan="6" class="px-4 py-5 text-slate-500">No live audit activity recorded yet.</td></tr>';
@@ -5136,7 +5315,7 @@ $csrfToken = ame_csrf_token();
                 }
                 const docs = (result.documents || []).map(doc => `
                     <li class="flex flex-wrap items-center justify-between gap-2 py-1.5">
-                        <span class="text-slate-700">${escapeHTML(doc.title || doc.original_filename)} <span class="text-slate-400">(${escapeHTML(doc.category)} · ${doc.media_type === 'application/pdf' ? 'PDF' : 'Image'} · ${doc.verification_status === 'verified' ? 'verified' : 'unverified'})</span></span>
+                        <span class="text-slate-700">${escapeHTML(doc.title || doc.original_filename)} <span class="text-slate-400">(${escapeHTML(doc.category)} · ${doc.media_type === 'application/pdf' ? 'PDF' : (doc.media_type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ? 'Word document' : 'Image')} · ${doc.verification_status === 'verified' ? 'verified' : 'unverified'})</span></span>
                         <a href="${appUrl('api/document-download.php?id=' + encodeURIComponent(doc.id))}" class="font-semibold text-ame-green hover:underline">Download</a>
                     </li>
                 `).join('');
@@ -5243,10 +5422,18 @@ $csrfToken = ame_csrf_token();
             const expenditureWrap = document.getElementById('receipt-expenditure-type-wrap');
             const incomeSelect = document.getElementById('receipt-type');
             const expenditureSelect = document.getElementById('receipt-expenditure-category');
+            const descriptionLabel = document.getElementById('receipt-description-label');
+            const descriptionInput = document.getElementById('receipt-description');
             incomeWrap?.classList.toggle('hidden', type !== 'income');
             expenditureWrap?.classList.toggle('hidden', type !== 'expenditure');
             if (incomeSelect) incomeSelect.required = type === 'income';
             if (expenditureSelect) expenditureSelect.required = type === 'expenditure';
+            if (descriptionLabel) descriptionLabel.textContent = type === 'income' ? 'Income description' : 'Expenditure description';
+            if (descriptionInput) {
+                descriptionInput.placeholder = type === 'income'
+                    ? 'e.g. Term 3 levy payment from parent'
+                    : 'e.g. Repair of classroom roof';
+            }
         }
 
         async function submitLevyReceipt(e) {
@@ -5271,7 +5458,12 @@ $csrfToken = ame_csrf_token();
             const description = document.getElementById('receipt-description').value.trim();
             const reference = document.getElementById('receipt-ref').value.trim();
 
-            if (!school || !isAuthorizedSchool || !Number.isFinite(amount) || amount <= 0 || !channel || !transactionDate || !description ||
+            if (!description) {
+                showToast('Enter a description for this transaction.', 'error');
+                return;
+            }
+
+            if (!school || !isAuthorizedSchool || !Number.isFinite(amount) || amount <= 0 || !channel || !transactionDate ||
                 (transactionType === 'income' && !receiptType) ||
                 (transactionType === 'expenditure' && !expenditureCategory)) {
                 showToast('Complete the transaction details with a valid institution, amount, channel, date, and category.', 'error');
@@ -5344,7 +5536,6 @@ $csrfToken = ame_csrf_token();
             const timestamp = now.toISOString().replace('T', ' ').substring(0, 19);
             auditEvents.unshift({ time: timestamp, actor, role: CURRENT_USER.roleName, scope, module, detail, outcome: 'success' });
             auditLoadError = '';
-            renderDashboardAuditFeed();
             renderAuditTable();
         }
 
@@ -5822,11 +6013,11 @@ $csrfToken = ame_csrf_token();
         // 9. NAVIGATION, SEARCH & HELPERS
         function switchTab(tabId) {
             const roleTabs = {
-                system_admin: ['dashboard', 'gis', 'schools', 'students', 'staff', 'finance', 'meetings', 'infrastructure', 'reports', 'documents', 'audit', 'users'],
-                principal: ['dashboard', 'gis', 'schools', 'students', 'staff', 'finance', 'meetings', 'infrastructure', 'reports', 'documents', 'audit', 'users'],
+                system_admin: ['dashboard', 'gis', 'schools', 'students', 'staff', 'finance', 'meetings', 'infrastructure', 'discipline', 'timetable', 'reports', 'documents', 'audit', 'users'],
+                principal: ['dashboard', 'gis', 'schools', 'students', 'staff', 'finance', 'meetings', 'infrastructure', 'discipline', 'timetable', 'reports', 'documents', 'audit', 'users'],
                 bursar: ['dashboard', 'finance', 'reports', 'documents'],
                 secretary: ['dashboard', 'schools', 'students', 'meetings', 'staff', 'reports', 'documents'],
-                teacher: ['dashboard', 'my-class', 'class-list', 'attendance', 'meetings', 'documents']
+                teacher: ['dashboard', 'my-class', 'class-list', 'attendance', 'discipline', 'timetable', 'meetings', 'documents']
             };
             if (!(roleTabs[currentRole] || ['dashboard']).includes(tabId)) {
                 showToast('This section is not available for your position.', 'error');
@@ -5855,6 +6046,8 @@ $csrfToken = ame_csrf_token();
                 staff: 'Staff Directory',
                 finance: 'Finance & Levies',
                 infrastructure: 'Infrastructure & Facilities',
+                discipline: 'Disciplinary cases',
+                timetable: CURRENT_USER.roleCode === 'TEACHER' ? 'My timetable' : 'Teacher timetable',
                 reports: 'Reports & Analytics',
                 documents: 'Document Repository',
                 audit: 'Audit & Activity Logs'
@@ -5891,6 +6084,12 @@ $csrfToken = ame_csrf_token();
             if (tabId === 'attendance') {
                 loadAttendanceClasses();
             }
+            if (tabId === 'discipline') {
+                loadDisciplinaryCases();
+            }
+            if (tabId === 'timetable') {
+                loadTeacherTimetable();
+            }
             if (tabId === 'audit') {
                 loadAuditEvents();
             }
@@ -5900,6 +6099,7 @@ $csrfToken = ame_csrf_token();
                 if (CURRENT_USER.isAdmin) loadAdminReceiptHistory();
             }
             if (tabId === 'reports') {
+                loadReportsFinanceAnalytics();
                 loadHierarchyClassData();
                 loadReportCards();
                 loadPrincipalCommandCenter();
@@ -5912,6 +6112,806 @@ $csrfToken = ame_csrf_token();
                 sidebar.classList.add('-translate-x-full');
                 backdrop.classList.add('hidden');
             }
+        }
+
+        let disciplinaryCasesPage = 1;
+        let disciplinaryCasesRequestId = 0;
+        let disciplinaryStudents = [];
+        let DISCIPLINARY_CASES_DATA = null;
+
+        function updateDisciplinaryClasses() {
+            const studentSelect = document.getElementById('disciplinary-student');
+            const classSelect = document.getElementById('disciplinary-class');
+            if (!studentSelect || !classSelect) return;
+            const studentId = Number(studentSelect.value);
+            const currentClass = classSelect.value;
+            const classes = [...new Set(disciplinaryStudents
+                .filter(row => Number(row.student_id) === studentId)
+                .map(row => row.class_name)
+                .filter(Boolean))];
+            classSelect.innerHTML = classes.length
+                ? classes.map(className => `<option value="${escapeHTML(className)}">${escapeHTML(className)}</option>`).join('')
+                : '<option value="">No saved class for this learner</option>';
+            if (classes.includes(currentClass)) classSelect.value = currentClass;
+            classSelect.disabled = classes.length === 0;
+        }
+
+        function renderDisciplinaryStudents(students) {
+            const select = document.getElementById('disciplinary-student');
+            if (!select) return;
+            const currentValue = select.value;
+            disciplinaryStudents = Array.isArray(students) ? students : [];
+            const uniqueStudents = new Map();
+            disciplinaryStudents.forEach(student => {
+                if (!uniqueStudents.has(Number(student.student_id))) uniqueStudents.set(Number(student.student_id), student);
+            });
+            select.innerHTML = uniqueStudents.size
+                ? '<option value="">Choose a learner in your saved classes</option>' + [...uniqueStudents.values()].map(student => `
+                    <option value="${Number(student.student_id)}">${escapeHTML(student.first_name)} ${escapeHTML(student.last_name)} · ${escapeHTML(student.student_number)}</option>
+                `).join('')
+                : '<option value="">No linked learners found for this year and term</option>';
+            if (uniqueStudents.has(Number(currentValue))) select.value = currentValue;
+            updateDisciplinaryClasses();
+        }
+
+        async function loadDisciplinaryCases() {
+            const body = document.getElementById('disciplinary-cases-body');
+            const summary = document.getElementById('disciplinary-summary');
+            const pageStatus = document.getElementById('disciplinary-page-status');
+            if (!body || !summary || !pageStatus) return;
+            const isTeacher = CURRENT_USER.roleCode === 'TEACHER';
+            const year = isTeacher
+                ? (document.getElementById('disciplinary-report-year')?.value || String(new Date().getFullYear()))
+                : (document.getElementById('disciplinary-filter-year')?.value || String(new Date().getFullYear()));
+            const term = isTeacher
+                ? (document.getElementById('disciplinary-report-term')?.value || '1')
+                : (document.getElementById('disciplinary-filter-term')?.value || '0');
+            const params = new URLSearchParams({ year, term, page: String(disciplinaryCasesPage) });
+            if (CURRENT_USER.isAdmin) params.set('school', document.getElementById('disciplinary-school-filter')?.value || 'ALL');
+            const requestId = ++disciplinaryCasesRequestId;
+            body.innerHTML = '<tr><td colspan="7" class="px-4 py-4 text-slate-500">Loading disciplinary cases…</td></tr>';
+            pageStatus.textContent = '';
+            try {
+                const response = await fetch(appUrl(`api/disciplinary-cases.php?${params}`));
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'Disciplinary cases could not be loaded.');
+                if (requestId !== disciplinaryCasesRequestId) return;
+                DISCIPLINARY_CASES_DATA = result;
+                if (isTeacher) renderDisciplinaryStudents(result.students);
+                const totals = result.summary || {};
+                summary.innerHTML = [
+                    ['All cases', totals.total || 0, 'bg-slate-50 text-slate-800'],
+                    ['Reported', totals.reported || 0, 'bg-rose-50 text-rose-800'],
+                    ['Under review', totals.under_review || 0, 'bg-amber-50 text-amber-800'],
+                    ['Resolved', totals.resolved || 0, 'bg-emerald-50 text-emerald-800']
+                ].map(([label, count, color]) => `<div class="rounded-lg border border-slate-200 p-3 ${color}"><span class="text-[11px] font-semibold">${label}</span><div class="mt-1 text-xl font-bold tabular-nums">${Number(count).toLocaleString()}</div></div>`).join('');
+                const canReview = ['SYSTEM_ADMIN', 'PRINCIPAL'].includes(CURRENT_USER.roleCode);
+                const typeLabels = {
+                    bullying: 'Bullying', fighting: 'Fighting', disruption: 'Class disruption',
+                    property_damage: 'Property damage', substance_use: 'Substance-related concern',
+                    attendance: 'Attendance', other: 'Other'
+                };
+                const statusClasses = {
+                    reported: 'bg-rose-50 text-rose-800',
+                    under_review: 'bg-amber-50 text-amber-800',
+                    resolved: 'bg-emerald-50 text-emerald-800'
+                };
+                body.innerHTML = result.rows.length ? result.rows.map(row => `
+                    <tr class="align-top hover:bg-slate-50">
+                        <td class="whitespace-nowrap px-4 py-3">${escapeHTML(row.incident_date)}</td>
+                        <td class="px-4 py-3"><strong>${escapeHTML(row.student_name)}</strong><small class="block text-slate-500">${escapeHTML(row.student_number)}${CURRENT_USER.isAdmin ? ` · ${escapeHTML(row.school_name)}` : ''}</small></td>
+                        <td class="px-4 py-3">${escapeHTML(typeLabels[row.incident_type] || 'Other')}</td>
+                        <td class="px-4 py-3">${escapeHTML(row.class_name)}<small class="block text-slate-500">${escapeHTML(row.teacher_name)}</small></td>
+                        <td class="min-w-[220px] px-4 py-3"><details><summary class="cursor-pointer font-semibold text-ame-navy">Read report</summary><p class="mt-2 whitespace-pre-wrap text-slate-700">${escapeHTML(row.description)}</p>${row.action_taken ? `<p class="mt-2 whitespace-pre-wrap text-slate-500"><strong>Action taken:</strong> ${escapeHTML(row.action_taken)}</p>` : ''}</details></td>
+                        <td class="px-4 py-3"><span class="rounded-full px-2 py-1 text-[10px] font-bold ${statusClasses[row.status] || 'bg-slate-100 text-slate-700'}">${escapeHTML(String(row.status || 'reported').replace(/_/g, ' '))}</span></td>
+                        <td class="px-4 py-3">${canReview && row.status !== 'resolved' ? `<div class="flex min-w-32 flex-col gap-1"><button type="button" onclick="updateDisciplinaryCaseStatus(${Number(row.id)}, 'under_review')" class="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-900">Mark in review</button><button type="button" onclick="updateDisciplinaryCaseStatus(${Number(row.id)}, 'resolved')" class="rounded border border-emerald-300 bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-900">Resolve case</button></div>` : '<span class="text-slate-400">—</span>'}</td>
+                    </tr>
+                `).join('') : '<tr><td colspan="7" class="px-4 py-5 text-slate-500">No disciplinary cases were recorded for this selection.</td></tr>';
+                const start = result.count > 0 ? ((result.page - 1) * result.per_page) + 1 : 0;
+                const end = Math.min(result.page * result.per_page, result.count);
+                pageStatus.textContent = result.count > 0
+                    ? `Showing ${start.toLocaleString()}–${end.toLocaleString()} of ${Number(result.count).toLocaleString()} · Page ${result.page} of ${result.pages}`
+                    : 'No cases to display.';
+                document.getElementById('disciplinary-previous').disabled = result.page <= 1;
+                document.getElementById('disciplinary-next').disabled = result.page >= result.pages;
+                disciplinaryCasesPage = result.page;
+            } catch (error) {
+                if (requestId !== disciplinaryCasesRequestId) return;
+                const message = error instanceof Error ? error.message : 'Disciplinary cases could not be loaded.';
+                body.innerHTML = `<tr><td colspan="7" class="px-4 py-5 text-rose-700">${escapeHTML(message)}</td></tr>`;
+                summary.replaceChildren();
+                pageStatus.textContent = '';
+            }
+        }
+
+        function changeDisciplinaryCasesPage(change) {
+            disciplinaryCasesPage = Math.max(1, disciplinaryCasesPage + change);
+            loadDisciplinaryCases();
+        }
+
+        async function submitDisciplinaryCase(event) {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const button = document.getElementById('disciplinary-submit-button');
+            const status = document.getElementById('disciplinary-report-status');
+            button.disabled = true;
+            status.classList.remove('text-rose-700');
+            status.textContent = 'Sending report to your principal and linked parent/guardian…';
+            const data = new FormData(form);
+            data.set('action', 'create_case');
+            try {
+                const response = await fetch(appUrl('api/disciplinary-cases.php'), {
+                    method: 'POST',
+                    headers: { 'X-CSRF-Token': CSRF_TOKEN },
+                    body: data
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'The report could not be sent.');
+                status.textContent = result.message;
+                form.reset();
+                disciplinaryCasesPage = 1;
+                await loadDisciplinaryCases();
+            } catch (error) {
+                status.textContent = error instanceof Error ? error.message : 'The report could not be sent.';
+                status.classList.add('text-rose-700');
+            } finally {
+                button.disabled = false;
+            }
+        }
+
+        async function updateDisciplinaryCaseStatus(caseId, nextStatus) {
+            if (nextStatus === 'resolved' && !window.confirm('Mark this case as resolved? The linked parent/guardian will see the updated status.')) return;
+            const data = new FormData();
+            data.set('action', 'update_status');
+            data.set('case_id', String(caseId));
+            data.set('status', nextStatus);
+            try {
+                const response = await fetch(appUrl('api/disciplinary-cases.php'), {
+                    method: 'POST',
+                    headers: { 'X-CSRF-Token': CSRF_TOKEN },
+                    body: data
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'Case status could not be updated.');
+                showToast(result.message, 'success');
+                await loadDisciplinaryCases();
+            } catch (error) {
+                showToast(error instanceof Error ? error.message : 'Case status could not be updated.', 'error');
+            }
+        }
+
+        let TEACHER_TIMETABLE_DATA = { entries: [], teachers: [], schoolId: 0 };
+        let timetableRequestId = 0;
+        const TIMETABLE_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+        async function loadTeacherTimetable() {
+            const body = document.getElementById('timetable-entries-body');
+            const status = document.getElementById('timetable-status');
+            if (!body || !status) return;
+            const year = document.getElementById('timetable-year')?.value || String(new Date().getFullYear());
+            const term = document.getElementById('timetable-term')?.value || '1';
+            const params = new URLSearchParams({ year, term });
+            if (CURRENT_USER.isAdmin) {
+                const schoolId = document.getElementById('timetable-school')?.value || '';
+                if (!schoolId) {
+                    status.textContent = 'Choose a school to view or manage its teacher timetables.';
+                    body.innerHTML = '<tr><td colspan="7" class="px-4 py-5 text-slate-500">Choose a school, year, and term to view the timetable.</td></tr>';
+                    TEACHER_TIMETABLE_DATA = { entries: [], teachers: [], schoolId: 0 };
+                    const teacherSelect = document.getElementById('timetable-teacher');
+                    if (teacherSelect) teacherSelect.innerHTML = '<option value="">Choose school first</option>';
+                    return;
+                }
+                params.set('school_id', schoolId);
+            }
+            const requestId = ++timetableRequestId;
+            status.textContent = 'Loading weekly timetable…';
+            body.innerHTML = '<tr><td colspan="7" class="px-4 py-5 text-slate-500">Loading timetable periods…</td></tr>';
+            try {
+                const response = await fetch(appUrl(`api/timetable.php?${params}`));
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'Teacher timetable could not be loaded.');
+                if (requestId !== timetableRequestId) return;
+                TEACHER_TIMETABLE_DATA = { ...result, entries: Array.isArray(result.entries) ? result.entries : [] };
+                const teacherSelect = document.getElementById('timetable-teacher');
+                if (teacherSelect) {
+                    const priorStaffId = teacherSelect.value;
+                    teacherSelect.innerHTML = result.teachers.length
+                        ? '<option value="">Choose teacher</option>' + result.teachers.map(teacher => `<option value="${Number(teacher.id)}">${escapeHTML(teacher.first_name)} ${escapeHTML(teacher.last_name)}${teacher.subject ? ` · ${escapeHTML(teacher.subject)}` : ''}</option>`).join('')
+                        : '<option value="">No active teaching staff found</option>';
+                    if (result.teachers.some(teacher => String(teacher.id) === priorStaffId)) teacherSelect.value = priorStaffId;
+                }
+                if (!result.year_exists) {
+                    status.textContent = `Academic year ${escapeHTML(year)} is not set up for this school yet.`;
+                } else {
+                    status.textContent = `${result.entries.length.toLocaleString()} weekly period${result.entries.length === 1 ? '' : 's'} · Academic year ${escapeHTML(year)} · Term ${escapeHTML(term)}.`;
+                }
+                const canManage = CURRENT_USER.isAdmin;
+                body.innerHTML = result.entries.length ? result.entries.map(entry => `
+                    <tr class="hover:bg-slate-50">
+                        <td class="whitespace-nowrap px-4 py-3 font-semibold">${TIMETABLE_DAYS[Number(entry.day_of_week) - 1] || '—'}</td>
+                        <td class="whitespace-nowrap px-4 py-3">${escapeHTML(String(entry.starts_at).slice(0, 5))}–${escapeHTML(String(entry.ends_at).slice(0, 5))}</td>
+                        <td class="px-4 py-3">${escapeHTML(entry.teacher_first_name)} ${escapeHTML(entry.teacher_last_name)}</td>
+                        <td class="px-4 py-3">${escapeHTML(entry.subject)}</td>
+                        <td class="px-4 py-3">${escapeHTML(entry.class_name)}</td>
+                        <td class="px-4 py-3">${escapeHTML(entry.room || '—')}</td>
+                        <td class="px-4 py-3">${canManage ? `<div class="flex gap-2"><button type="button" onclick="editTimetableEntry(${Number(entry.id)})" class="font-semibold text-ame-green hover:underline">Edit</button><button type="button" onclick="deleteTimetableEntry(${Number(entry.id)})" class="font-semibold text-rose-700 hover:underline">Remove</button></div>` : '—'}</td>
+                    </tr>
+                `).join('') : `<tr><td colspan="7" class="px-4 py-5 text-slate-500">${result.year_exists ? 'No timetable periods have been entered for this term.' : 'Create the academic year before adding timetable periods.'}</td></tr>`;
+            } catch (error) {
+                if (requestId !== timetableRequestId) return;
+                const message = error instanceof Error ? error.message : 'Teacher timetable could not be loaded.';
+                status.textContent = message;
+                body.innerHTML = `<tr><td colspan="7" class="px-4 py-5 text-rose-700">${escapeHTML(message)}</td></tr>`;
+            }
+        }
+
+        function resetTimetableForm() {
+            const form = document.getElementById('timetable-entry-form');
+            if (!form) return;
+            form.reset();
+            document.getElementById('timetable-entry-id').value = '0';
+            document.getElementById('timetable-form-title').textContent = 'Add weekly period';
+            document.getElementById('timetable-save-button').textContent = 'Save period';
+            document.getElementById('timetable-cancel-edit').classList.add('hidden');
+            const status = document.getElementById('timetable-form-status');
+            status.textContent = '';
+            status.classList.remove('text-rose-700');
+        }
+
+        function editTimetableEntry(entryId) {
+            const entry = TEACHER_TIMETABLE_DATA.entries.find(row => Number(row.id) === Number(entryId));
+            const form = document.getElementById('timetable-entry-form');
+            if (!entry || !form) return;
+            form.elements.entry_id.value = entry.id;
+            form.elements.staff_member_id.value = entry.staff_member_id;
+            form.elements.day_of_week.value = entry.day_of_week;
+            form.elements.starts_at.value = String(entry.starts_at).slice(0, 5);
+            form.elements.ends_at.value = String(entry.ends_at).slice(0, 5);
+            form.elements.subject.value = entry.subject;
+            form.elements.class_name.value = entry.class_name;
+            form.elements.room.value = entry.room || '';
+            document.getElementById('timetable-form-title').textContent = 'Edit weekly period';
+            document.getElementById('timetable-save-button').textContent = 'Save changes';
+            document.getElementById('timetable-cancel-edit').classList.remove('hidden');
+            form.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+
+        async function saveTimetableEntry(event) {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const status = document.getElementById('timetable-form-status');
+            const data = new FormData(form);
+            data.set('action', 'save');
+            data.set('year', document.getElementById('timetable-year').value);
+            data.set('term', document.getElementById('timetable-term').value);
+            if (CURRENT_USER.isAdmin) data.set('school_id', document.getElementById('timetable-school').value);
+            const button = document.getElementById('timetable-save-button');
+            button.disabled = true;
+            status.textContent = 'Saving timetable period…';
+            try {
+                const response = await fetch(appUrl('api/timetable.php'), {
+                    method: 'POST',
+                    headers: { 'X-CSRF-Token': CSRF_TOKEN },
+                    body: data
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'Timetable entry could not be saved.');
+                resetTimetableForm();
+                document.getElementById('timetable-form-status').textContent = result.message;
+                await loadTeacherTimetable();
+            } catch (error) {
+                status.textContent = error instanceof Error ? error.message : 'Timetable entry could not be saved.';
+                status.classList.add('text-rose-700');
+            } finally {
+                button.disabled = false;
+            }
+        }
+
+        async function deleteTimetableEntry(entryId) {
+            if (!window.confirm('Remove this timetable period?')) return;
+            const data = new FormData();
+            data.set('action', 'delete');
+            data.set('entry_id', String(entryId));
+            if (CURRENT_USER.isAdmin) data.set('school_id', document.getElementById('timetable-school').value);
+            try {
+                const response = await fetch(appUrl('api/timetable.php'), {
+                    method: 'POST',
+                    headers: { 'X-CSRF-Token': CSRF_TOKEN },
+                    body: data
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'Timetable entry could not be removed.');
+                showToast(result.message, 'success');
+                await loadTeacherTimetable();
+            } catch (error) {
+                showToast(error instanceof Error ? error.message : 'Timetable entry could not be removed.', 'error');
+            }
+        }
+
+        let reportsFinanceChart = null;
+        let reportsFinanceRequestId = 0;
+        let REPORTS_FINANCE_DATA = null;
+
+        async function loadReportsFinanceAnalytics() {
+            const incomeElement = document.getElementById('reports-finance-income');
+            const expenditureElement = document.getElementById('reports-finance-expenditure');
+            const netElement = document.getElementById('reports-finance-net');
+            const statusElement = document.getElementById('reports-finance-status');
+            const canvas = document.getElementById('reports-finance-chart');
+            const monthlyBody = document.getElementById('reports-finance-monthly-body');
+            if (!incomeElement || !expenditureElement || !netElement || !statusElement || !canvas || !monthlyBody) return;
+
+            const year = document.getElementById('reports-finance-year')?.value || String(new Date().getFullYear());
+            const selectedTerm = Number(document.getElementById('reports-finance-term')?.value || 0);
+            const params = new URLSearchParams({
+                type: 'finance_monthly_summary',
+                year,
+                term: String(selectedTerm)
+            });
+            const requestId = ++reportsFinanceRequestId;
+            REPORTS_FINANCE_DATA = null;
+            if (CURRENT_USER.isAdmin) {
+                params.set('school', document.getElementById('reports-finance-school')?.value || 'ALL');
+            } else {
+                params.set('school', CURRENT_USER.schoolCode || '');
+            }
+
+            statusElement.textContent = 'Loading finance activity…';
+            monthlyBody.innerHTML = '<tr><td colspan="5" class="px-3 py-3 text-slate-500">Loading monthly totals…</td></tr>';
+            try {
+                const response = await fetch(appUrl(`api/report.php?${params}`));
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'Finance analytics could not be loaded.');
+                if (requestId !== reportsFinanceRequestId) return;
+                REPORTS_FINANCE_DATA = {
+                    ...result,
+                    year,
+                    term: selectedTerm,
+                    schoolCode: CURRENT_USER.isAdmin
+                        ? (document.getElementById('reports-finance-school')?.value || 'ALL')
+                        : (CURRENT_USER.schoolCode || ''),
+                    school: CURRENT_USER.isAdmin
+                        ? (document.getElementById('reports-finance-school')?.options[document.getElementById('reports-finance-school')?.selectedIndex]?.textContent || 'All schools')
+                        : (CURRENT_USER.schoolName || CURRENT_USER.schoolCode || 'Assigned school')
+                };
+
+                const monthlyIncome = Array(12).fill(0);
+                const monthlyExpenditure = Array(12).fill(0);
+                const monthlyTransactions = Array(12).fill(0);
+                (Array.isArray(result.monthly) ? result.monthly : []).forEach(row => {
+                    const month = Number(row.month) - 1;
+                    if (month < 0 || month > 11) return;
+                    monthlyTransactions[month] = Number(row.transaction_count || 0);
+                    monthlyIncome[month] = Number(row.income || 0);
+                    monthlyExpenditure[month] = Number(row.expenditure || 0);
+                });
+
+                const formatMoney = amount => `E${Number(amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+                const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+                const visibleMonths = selectedTerm > 0
+                    ? Array.from({ length: 4 }, (_, index) => (selectedTerm - 1) * 4 + index)
+                    : months.map((_, index) => index);
+                monthlyBody.innerHTML = visibleMonths.map(month => {
+                    const monthlyNet = monthlyIncome[month] - monthlyExpenditure[month];
+                    return `<tr>
+                        <td class="px-3 py-2"><button type="button" onclick="openFinanceMonthTransactions(${month + 1})" class="text-left font-semibold text-ame-navy hover:text-ame-green hover:underline">${months[month]} ${escapeHTML(year)}<span class="block text-[10px] font-normal text-slate-500">View monthly transactions</span></button></td>
+                        <td class="px-3 py-2 text-right"><button type="button" onclick="openFinanceMonthTransactions(${month + 1})" class="font-semibold text-ame-green hover:underline">${monthlyTransactions[month].toLocaleString()} <span class="text-[10px] font-normal">view</span></button></td>
+                        <td class="px-3 py-2 text-right text-emerald-700">${formatMoney(monthlyIncome[month])}</td>
+                        <td class="px-3 py-2 text-right text-rose-700">${formatMoney(monthlyExpenditure[month])}</td>
+                        <td class="px-3 py-2 text-right font-semibold">${formatMoney(monthlyNet)}</td>
+                    </tr>`;
+                }).join('');
+                const net = Number(result.income || 0) - Number(result.expenditure || 0);
+                incomeElement.textContent = formatMoney(result.income);
+                expenditureElement.textContent = formatMoney(result.expenditure);
+                netElement.textContent = formatMoney(net);
+                netElement.className = `mt-1 text-xl font-bold ${net < 0 ? 'text-rose-700' : 'text-ame-navy'}`;
+                statusElement.textContent = `${Number(result.count || 0).toLocaleString()} recorded transactions · ${selectedTerm > 0 ? `Term ${selectedTerm}` : 'Full year'} ${year}.`;
+
+                if (typeof Chart === 'undefined') throw new Error('The finance chart library did not load. Refresh the page to try again.');
+                if (reportsFinanceChart) reportsFinanceChart.destroy();
+                reportsFinanceChart = new Chart(canvas.getContext('2d'), {
+                    type: 'bar',
+                    data: {
+                        labels: visibleMonths.map(month => `${months[month]} ${year}`),
+                        datasets: [
+                            { label: 'Money in', data: visibleMonths.map(month => monthlyIncome[month]), backgroundColor: '#0B5D3B', borderRadius: 4 },
+                            { label: 'Money out', data: visibleMonths.map(month => monthlyExpenditure[month]), backgroundColor: '#C2413B', borderRadius: 4 }
+                        ]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        interaction: { mode: 'index', intersect: false },
+                        plugins: { legend: { position: 'bottom' } },
+                        scales: {
+                            y: { beginAtZero: true, ticks: { callback: value => `E${Number(value).toLocaleString()}` } }
+                        }
+                    }
+                });
+            } catch (error) {
+                if (requestId !== reportsFinanceRequestId) return;
+                const message = error instanceof Error ? error.message : 'Finance analytics could not be loaded.';
+                statusElement.textContent = message;
+                incomeElement.textContent = 'Unavailable';
+                expenditureElement.textContent = 'Unavailable';
+                netElement.textContent = 'Unavailable';
+                monthlyBody.innerHTML = `<tr><td colspan="5" class="px-3 py-3 text-rose-700">${escapeHTML(message)}</td></tr>`;
+                if (reportsFinanceChart) {
+                    reportsFinanceChart.destroy();
+                    reportsFinanceChart = null;
+                }
+            }
+        }
+
+        let FINANCE_MONTH_TRANSACTIONS = { year: '', term: 0, month: 0, page: 1, search: '' };
+        let financeMonthRequestId = 0;
+        let financeMonthTrigger = null;
+
+        function openFinanceMonthTransactions(month) {
+            if (!REPORTS_FINANCE_DATA) return;
+            financeMonthTrigger = document.activeElement;
+            FINANCE_MONTH_TRANSACTIONS = {
+                year: String(REPORTS_FINANCE_DATA.year),
+                term: Number(REPORTS_FINANCE_DATA.term),
+                month: Number(month),
+                page: 1,
+                search: ''
+            };
+            const monthName = new Date(Number(FINANCE_MONTH_TRANSACTIONS.year), Number(month) - 1, 1)
+                .toLocaleString(undefined, { month: 'long' });
+            document.getElementById('finance-month-transactions-title').textContent = `${monthName} ${FINANCE_MONTH_TRANSACTIONS.year} transactions`;
+            document.getElementById('finance-month-transactions-search').value = '';
+            document.getElementById('finance-month-transactions-modal').classList.remove('hidden');
+            document.getElementById('finance-month-transactions-modal').classList.add('flex');
+            document.getElementById('finance-month-transactions-search').focus();
+            loadFinanceMonthTransactions();
+        }
+
+        function closeFinanceMonthTransactions() {
+            const modal = document.getElementById('finance-month-transactions-modal');
+            if (!modal) return;
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+            if (financeMonthTrigger && typeof financeMonthTrigger.focus === 'function') financeMonthTrigger.focus();
+            financeMonthTrigger = null;
+        }
+
+        function searchFinanceMonthTransactions(event) {
+            event.preventDefault();
+            FINANCE_MONTH_TRANSACTIONS.search = document.getElementById('finance-month-transactions-search')?.value.trim() || '';
+            FINANCE_MONTH_TRANSACTIONS.page = 1;
+            loadFinanceMonthTransactions();
+        }
+
+        function changeFinanceMonthTransactionsPage(change) {
+            FINANCE_MONTH_TRANSACTIONS.page = Math.max(1, FINANCE_MONTH_TRANSACTIONS.page + change);
+            loadFinanceMonthTransactions();
+        }
+
+        async function loadFinanceMonthTransactions() {
+            const body = document.getElementById('finance-month-transactions-body');
+            const summary = document.getElementById('finance-month-transactions-summary');
+            const pageStatus = document.getElementById('finance-month-transactions-page-status');
+            const previousButton = document.getElementById('finance-month-transactions-previous');
+            const nextButton = document.getElementById('finance-month-transactions-next');
+            if (!body || !summary || !pageStatus || !previousButton || !nextButton || !REPORTS_FINANCE_DATA) return;
+
+            const requestId = ++financeMonthRequestId;
+            const params = new URLSearchParams({
+                type: 'finance_monthly_transactions',
+                year: FINANCE_MONTH_TRANSACTIONS.year,
+                term: String(FINANCE_MONTH_TRANSACTIONS.term),
+                month: String(FINANCE_MONTH_TRANSACTIONS.month),
+                page: String(FINANCE_MONTH_TRANSACTIONS.page),
+                search: FINANCE_MONTH_TRANSACTIONS.search,
+                school: REPORTS_FINANCE_DATA.schoolCode
+            });
+            body.innerHTML = '<tr><td colspan="7" class="px-4 py-5 text-slate-500">Loading transactions…</td></tr>';
+            summary.textContent = 'Loading this month’s saved transactions…';
+            try {
+                const response = await fetch(appUrl(`api/report.php?${params}`));
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'Monthly transactions could not be loaded.');
+                if (requestId !== financeMonthRequestId) return;
+                const rows = Array.isArray(result.rows) ? result.rows : [];
+                const formatMoney = (currency, amount) => `${escapeHTML(currency || 'SZL')} ${Number(amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+                body.innerHTML = rows.length ? rows.map(row => `
+                    <tr class="hover:bg-slate-50">
+                        <td class="whitespace-nowrap px-4 py-3 font-medium">${escapeHTML(row.transaction_date)}</td>
+                        <td class="px-4 py-3">${escapeHTML(row.school)}</td>
+                        <td class="px-4 py-3"><span class="rounded-full px-2 py-1 text-[10px] font-bold ${row.transaction_type === 'income' ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-800'}">${row.transaction_type === 'income' ? 'Money in' : 'Money out'}</span></td>
+                        <td class="px-4 py-3">${escapeHTML(row.category || '—')}</td>
+                        <td class="min-w-[220px] px-4 py-3">${escapeHTML(row.description || 'Description not recorded')}</td>
+                        <td class="whitespace-nowrap px-4 py-3 text-right font-semibold">${formatMoney(row.currency, row.amount)}</td>
+                        <td class="px-4 py-3">${escapeHTML(row.reference_number || '—')}</td>
+                    </tr>
+                `).join('') : '<tr><td colspan="7" class="px-4 py-5 text-slate-500">No transactions match this month and search.</td></tr>';
+
+                const start = result.count > 0 ? ((result.page - 1) * result.per_page) + 1 : 0;
+                const end = Math.min(result.page * result.per_page, result.count);
+                summary.textContent = `${Number(result.count).toLocaleString()} transaction${result.count === 1 ? '' : 's'} in ${new Date(result.year, result.month - 1, 1).toLocaleString(undefined, { month: 'long', year: 'numeric' })}.`;
+                pageStatus.textContent = result.count > 0 ? `Showing ${start.toLocaleString()}–${end.toLocaleString()} of ${Number(result.count).toLocaleString()} · Page ${result.page} of ${result.pages}` : 'No transactions to display.';
+                previousButton.disabled = result.page <= 1;
+                nextButton.disabled = result.page >= result.pages;
+                previousButton.classList.toggle('opacity-50', previousButton.disabled);
+                nextButton.classList.toggle('opacity-50', nextButton.disabled);
+                FINANCE_MONTH_TRANSACTIONS.page = result.page;
+            } catch (error) {
+                if (requestId !== financeMonthRequestId) return;
+                const message = error instanceof Error ? error.message : 'Monthly transactions could not be loaded.';
+                body.innerHTML = `<tr><td colspan="7" class="px-4 py-5 text-rose-700">${escapeHTML(message)}</td></tr>`;
+                summary.textContent = 'Monthly transactions could not be loaded.';
+                pageStatus.textContent = '';
+            }
+        }
+
+        async function downloadReportsFinancePdf() {
+            if (!REPORTS_FINANCE_DATA) {
+                showToast('Load the finance report before downloading its PDF.', 'error');
+                return;
+            }
+            if (!window.jspdf?.jsPDF) {
+                showToast('PDF download library could not be loaded.', 'error');
+                return;
+            }
+            const report = REPORTS_FINANCE_DATA;
+            const params = new URLSearchParams({
+                type: 'finance',
+                period: report.term > 0 ? 'term' : 'year',
+                year: String(report.year),
+                term: String(report.term),
+                school: report.schoolCode
+            });
+            const statusElement = document.getElementById('reports-finance-status');
+            let transactionRows = [];
+            try {
+                if (statusElement) statusElement.textContent = 'Preparing the complete filtered PDF…';
+                const response = await fetch(appUrl(`api/report.php?${params}`));
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'Transactions for the PDF could not be loaded.');
+                transactionRows = Array.isArray(result.rows) ? result.rows : [];
+            } catch (error) {
+                const message = error instanceof Error ? error.message : 'Transactions for the PDF could not be loaded.';
+                if (statusElement) statusElement.textContent = message;
+                showToast(message, 'error');
+                return;
+            }
+            const { jsPDF } = window.jspdf;
+            const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+            const margin = 12;
+            const pageWidth = pdf.internal.pageSize.getWidth();
+            const pageHeight = pdf.internal.pageSize.getHeight();
+            const headers = ['Full date', 'School', 'Type', 'Category', 'Description', 'Amount', 'Reference'];
+            const columns = [
+                { x: 12, width: 23 },
+                { x: 37, width: 28 },
+                { x: 67, width: 20 },
+                { x: 89, width: 27 },
+                { x: 118, width: 73 },
+                { x: 193, width: 34 },
+                { x: 229, width: 56 }
+            ];
+            let y = 15;
+            const termLabel = report.term > 0 ? `Term ${report.term}` : 'Full year';
+            const addPage = () => {
+                pdf.addPage();
+                y = 14;
+                pdf.setFontSize(8);
+                pdf.setFont(undefined, 'normal');
+                pdf.text(`School financial report · ${report.school} · ${termLabel} ${report.year}`, margin, y);
+                y += 8;
+                drawHeaders();
+            };
+            const drawHeaders = () => {
+                pdf.setFontSize(8);
+                pdf.setFont(undefined, 'bold');
+                headers.forEach((header, index) => pdf.text(header, columns[index].x, y));
+                y += 5;
+                pdf.setDrawColor(180);
+                pdf.line(margin, y, pageWidth - margin, y);
+                y += 4;
+                pdf.setFont(undefined, 'normal');
+            };
+            const money = (currency, amount) => `${currency || 'SZL'} ${Number(amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+            pdf.setFontSize(16);
+            pdf.setFont(undefined, 'bold');
+            pdf.text('School Financial Transactions', margin, y);
+            y += 7;
+            pdf.setFontSize(9);
+            pdf.setFont(undefined, 'normal');
+            pdf.text(`School: ${report.school} · Period: ${termLabel} ${report.year} · Generated: ${new Date().toLocaleDateString()}`, margin, y);
+            y += 6;
+            pdf.text(`Money in: E${Number(report.income || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}    Money out: E${Number(report.expenditure || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}    Net: E${(Number(report.income || 0) - Number(report.expenditure || 0)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}    Transactions: ${Number(report.count || 0)}`, margin, y);
+            y += 9;
+            drawHeaders();
+
+            const rows = transactionRows;
+            rows.forEach(row => {
+                const values = [
+                    String(row.transaction_date || 'Date not recorded'),
+                    String(row.school || report.school),
+                    row.transaction_type === 'income' ? 'Money in' : 'Money out',
+                    String(row.category || 'Other'),
+                    String(row.description || 'Description not recorded'),
+                    money(row.currency, row.amount),
+                    String(row.reference_number || '—')
+                ];
+                const wrapped = values.map((value, index) => pdf.splitTextToSize(value, columns[index].width));
+                const rowHeight = Math.max(...wrapped.map(lines => lines.length)) * 4 + 3;
+                if (y + rowHeight > pageHeight - 12) addPage();
+                wrapped.forEach((lines, index) => pdf.text(lines, columns[index].x, y));
+                y += rowHeight;
+                pdf.setDrawColor(225);
+                pdf.line(margin, y - 1, pageWidth - margin, y - 1);
+            });
+            if (rows.length === 0) {
+                pdf.setFontSize(9);
+                pdf.text('No financial transactions were recorded for this period.', margin, y);
+            }
+
+            const totalPages = pdf.internal.getNumberOfPages();
+            for (let page = 1; page <= totalPages; page++) {
+                pdf.setPage(page);
+                pdf.setFontSize(8);
+                pdf.setTextColor(100);
+                pdf.text(`Page ${page} of ${totalPages}`, pageWidth - margin, pageHeight - 6, { align: 'right' });
+            }
+            const schoolSlug = String(report.school).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'school';
+            pdf.save(`financial-transactions-${schoolSlug}-${report.year}-term-${report.term || 'all'}.pdf`);
+            if (statusElement) statusElement.textContent = `PDF downloaded with ${rows.length.toLocaleString()} transaction${rows.length === 1 ? '' : 's'} for ${termLabel} ${report.year}.`;
+        }
+
+        let SCHOOL_OVERVIEW_DATA = null;
+
+        async function loadSchoolOverview() {
+            const resultContainer = document.getElementById('school-overview-result');
+            if (!resultContainer) return;
+            const year = document.getElementById('overview-year')?.value || String(new Date().getFullYear());
+            const term = document.getElementById('overview-term')?.value || '1';
+            const params = new URLSearchParams({ type: 'school_overview', year, term });
+            if (CURRENT_USER.isAdmin) {
+                const school = document.getElementById('overview-school')?.value || '';
+                if (!school) {
+                    resultContainer.innerHTML = '<p class="rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800">Choose a school before generating its overview.</p>';
+                    return;
+                }
+                params.set('school', school);
+            } else {
+                params.set('school', CURRENT_USER.schoolCode || '');
+            }
+
+            SCHOOL_OVERVIEW_DATA = null;
+            resultContainer.innerHTML = '<p class="rounded-lg bg-slate-50 p-4 text-xs text-slate-500">Building the school overview from saved records…</p>';
+            try {
+                const response = await fetch(appUrl(`api/report.php?${params}`));
+                const report = await response.json();
+                if (!response.ok || !report.success) throw new Error(report.message || 'The school overview could not be generated.');
+                SCHOOL_OVERVIEW_DATA = report;
+                renderSchoolOverview(report);
+            } catch (error) {
+                const message = error instanceof Error ? error.message : 'The school overview could not be generated.';
+                resultContainer.innerHTML = `<p class="rounded-lg border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800">${escapeHTML(message)}</p>`;
+            }
+        }
+
+        function renderSchoolOverview(report) {
+            const container = document.getElementById('school-overview-result');
+            if (!container) return;
+            const number = value => Number(value || 0).toLocaleString();
+            const money = value => `E${Number(value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            const learners = report.learners || {};
+            const staff = report.staff || {};
+            const finance = report.finance || {};
+            const attendance = report.attendance || {};
+            const assessment = report.assessment || {};
+            const classReports = Array.isArray(report.class_reports) ? report.class_reports : [];
+            const facilities = Array.isArray(report.facilities) ? report.facilities : [];
+            const financeCategories = Array.isArray(report.finance_categories) ? report.finance_categories : [];
+            const averageMark = assessment.average_mark === null ? 'No marks recorded' : `${Number(assessment.average_mark).toFixed(1)}%`;
+            const attendanceRate = attendance.rate === null ? 'No attendance recorded' : `${Number(attendance.rate).toFixed(1)}%`;
+            const summaryCards = [
+                ['Active learners', number(learners.active)],
+                [`Enrolled · Term ${report.term}`, number(learners.enrolled_this_term)],
+                ['Dropouts recorded', number(learners.dropouts_this_term)],
+                ['Transfers · Term', number(learners.transferred_this_term)],
+                ['Teaching staff', number(staff.teaching)],
+                ['Other active staff', number((staff.non_teaching || 0) + (staff.other || 0))],
+                ['Disciplinary cases · Term', number(report.disciplinary_cases)],
+                ['Money in', money(finance.income)],
+                ['Money out', money(finance.expenditure)],
+                ['Net balance', money(finance.net)]
+            ];
+            const classRows = classReports.map(row => `<tr>
+                <td class="px-3 py-2">${escapeHTML(row.class_name || '—')}</td>
+                <td class="px-3 py-2">${escapeHTML(row.subject || '—')}</td>
+                <td class="px-3 py-2">${escapeHTML(row.teacher || '—')}</td>
+                <td class="px-3 py-2 text-right">${number(row.student_count)}</td>
+                <td class="px-3 py-2">${escapeHTML(row.submitted_at || '—')}</td>
+            </tr>`).join('');
+            const financeRows = financeCategories.map(row => `<tr>
+                <td class="px-3 py-2">${row.transaction_type === 'income' ? 'Money in' : 'Money out'}</td>
+                <td class="px-3 py-2">${escapeHTML(row.category || 'Other')}</td>
+                <td class="px-3 py-2 text-right">${money(row.total)}</td>
+                <td class="px-3 py-2 text-right">${number(row.transaction_count)}</td>
+            </tr>`).join('');
+            const facilityRows = facilities.map(row => `<tr>
+                <td class="px-3 py-2">${escapeHTML(row.facility_type || 'Facility')}</td>
+                <td class="px-3 py-2">${escapeHTML(String(row.condition_status || 'unknown').replace('_', ' '))}</td>
+                <td class="px-3 py-2 text-right">${number(row.total)}</td>
+            </tr>`).join('');
+
+            container.innerHTML = `
+                <div class="space-y-4">
+                    <div class="flex flex-wrap items-start justify-between gap-2 border-b border-slate-200 pb-3">
+                        <div><h4 class="font-heading text-lg font-bold text-ame-navy">${escapeHTML(report.school.name)}</h4>
+                        <p class="text-xs text-slate-500">${escapeHTML(report.school.code)} · ${escapeHTML(report.school.category || 'School')} · ${escapeHTML(report.school.region || 'Region not recorded')} · ${escapeHTML(report.school.constituency || 'Inkhundla not recorded')}</p></div>
+                        <span class="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">Academic year ${escapeHTML(report.year)} · Term ${escapeHTML(report.term)}</span>
+                    </div>
+                    <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        ${summaryCards.map(([label, value]) => `<div class="rounded-lg border border-slate-200 bg-white p-3"><div class="text-[11px] font-semibold text-slate-500">${escapeHTML(label)}</div><div class="mt-1 text-lg font-bold text-ame-navy">${escapeHTML(value)}</div></div>`).join('')}
+                    </div>
+                    <div class="grid gap-4 lg:grid-cols-2">
+                        <section class="overflow-hidden rounded-lg border border-slate-200">
+                            <h5 class="border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-ame-navy">Learner movement and academic activity</h5>
+                            <dl class="grid grid-cols-2 gap-x-4 gap-y-2 p-3 text-xs">
+                                <dt class="text-slate-500">Withdrawn · Term ${report.term}</dt><dd class="text-right font-semibold">${number(learners.withdrawn_this_term)}</dd>
+                                <dt class="text-slate-500">Completed · Term ${report.term}</dt><dd class="text-right font-semibold">${number(learners.completed_this_term)}</dd>
+                                <dt class="text-slate-500">Currently transferred</dt><dd class="text-right font-semibold">${number(learners.transferred)}</dd>
+                                <dt class="text-slate-500">Currently withdrawn</dt><dd class="text-right font-semibold">${number(learners.withdrawn)}</dd>
+                                <dt class="text-slate-500">Attendance entries marked present or late</dt><dd class="text-right font-semibold">${escapeHTML(attendanceRate)}</dd>
+                                <dt class="text-slate-500">Recorded attendance entries</dt><dd class="text-right font-semibold">${number(attendance.record_count)}</dd>
+                                <dt class="text-slate-500">Assessment marks / learners assessed</dt><dd class="text-right font-semibold">${number(assessment.marks_recorded)} / ${number(assessment.learners_assessed)}</dd>
+                                <dt class="text-slate-500">Average mark</dt><dd class="text-right font-semibold">${escapeHTML(averageMark)}</dd>
+                            </dl>
+                        </section>
+                        <section class="overflow-hidden rounded-lg border border-slate-200">
+                            <h5 class="border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-ame-navy">Recorded levy and school fee collections</h5>
+                            <dl class="grid grid-cols-2 gap-x-4 gap-y-2 p-3 text-xs">
+                                <dt class="text-slate-500">School levy · ${report.year}</dt><dd class="text-right font-semibold">${money(finance.levy)}</dd>
+                                <dt class="text-slate-500">School fees · ${report.year}</dt><dd class="text-right font-semibold">${money(finance.school_fees)}</dd>
+                                <dt class="text-slate-500">Financial transactions</dt><dd class="text-right font-semibold">${number(finance.transactions)}</dd>
+                                <dt class="text-slate-500">Active teaching staff</dt><dd class="text-right font-semibold">${number(staff.teaching)}</dd>
+                                <dt class="text-slate-500">Active non-teaching staff</dt><dd class="text-right font-semibold">${number(staff.non_teaching)}</dd>
+                                <dt class="text-slate-500">Active other staff</dt><dd class="text-right font-semibold">${number(staff.other)}</dd>
+                            </dl>
+                        </section>
+                    </div>
+                    <section class="overflow-hidden rounded-lg border border-slate-200">
+                        <h5 class="border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-ame-navy">Teacher class-enrolment submissions · Term ${report.term} (${number(classReports.length)} reports)</h5>
+                        <div class="overflow-x-auto"><table class="w-full text-left text-xs"><thead class="bg-white text-[10px] uppercase text-slate-500"><tr><th class="px-3 py-2">Class</th><th class="px-3 py-2">Subject</th><th class="px-3 py-2">Teacher</th><th class="px-3 py-2 text-right">Reported learners</th><th class="px-3 py-2">Submitted</th></tr></thead><tbody class="divide-y divide-slate-100">${classRows || '<tr><td colspan="5" class="px-3 py-3 text-slate-500">No class-enrolment reports have been submitted for this term.</td></tr>'}</tbody></table></div>
+                    </section>
+                    <div class="grid gap-4 lg:grid-cols-2">
+                        <section class="overflow-hidden rounded-lg border border-slate-200">
+                            <h5 class="border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-ame-navy">Money in and money out by category · ${report.year}</h5>
+                            <div class="overflow-x-auto"><table class="w-full text-left text-xs"><thead class="bg-white text-[10px] uppercase text-slate-500"><tr><th class="px-3 py-2">Type</th><th class="px-3 py-2">Category</th><th class="px-3 py-2 text-right">Amount</th><th class="px-3 py-2 text-right">Transactions</th></tr></thead><tbody class="divide-y divide-slate-100">${financeRows || '<tr><td colspan="4" class="px-3 py-3 text-slate-500">No financial transactions recorded for this year.</td></tr>'}</tbody></table></div>
+                        </section>
+                        <section class="overflow-hidden rounded-lg border border-slate-200">
+                            <h5 class="border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-ame-navy">Registered facilities and condition</h5>
+                            <div class="overflow-x-auto"><table class="w-full text-left text-xs"><thead class="bg-white text-[10px] uppercase text-slate-500"><tr><th class="px-3 py-2">Facility type</th><th class="px-3 py-2">Condition</th><th class="px-3 py-2 text-right">Count</th></tr></thead><tbody class="divide-y divide-slate-100">${facilityRows || '<tr><td colspan="3" class="px-3 py-3 text-slate-500">No facility records have been entered.</td></tr>'}</tbody></table></div>
+                        </section>
+                    </div>
+                    <p class="text-[10px] text-slate-500">This overview reflects information saved in the system. Learner counts and financial totals are based on recorded entries; missing records are not estimated.</p>
+                </div>`;
+        }
+
+        function printSchoolOverview() {
+            const report = document.getElementById('school-overview-result');
+            if (!SCHOOL_OVERVIEW_DATA || !report) {
+                showToast('Generate the school overview before printing.', 'error');
+                return;
+            }
+            const printWindow = window.open('', '_blank');
+            if (!printWindow) {
+                showToast('Allow pop-ups to print or save this report as PDF.', 'error');
+                return;
+            }
+            const title = `${SCHOOL_OVERVIEW_DATA.school.name} - School Overview`;
+            printWindow.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${escapeHTML(title)}</title><style>body{font-family:Arial,sans-serif;color:#172b3a;margin:24px;font-size:12px}h4{font-size:22px;margin:0 0 6px}h5{font-size:13px;margin:0;background:#f1f5f9;padding:9px}section{border:1px solid #cbd5e1;border-radius:6px;overflow:hidden;margin:12px 0;break-inside:avoid}p{line-height:1.5}table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid #e2e8f0;padding:7px;text-align:left}th{font-size:10px;text-transform:uppercase}td:nth-last-child(1){ }dl{display:grid;grid-template-columns:1fr auto;gap:8px 18px;padding:12px;margin:0}dt{color:#64748b}dd{margin:0;font-weight:bold;text-align:right}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.lg\\\\:grid-cols-2{grid-template-columns:repeat(2,1fr)}.rounded-lg{border-radius:6px}.border{border:1px solid #cbd5e1}.p-3{padding:10px}.p-4{padding:14px}.text-slate-500{color:#64748b}.text-ame-navy{color:#17324d}.font-bold,.font-semibold{font-weight:bold}.text-lg{font-size:17px}.mt-1{margin-top:5px}.mb-2{margin-bottom:8px}@media print{body{margin:12mm}}</style></head><body><h1>${escapeHTML(title)}</h1>${report.innerHTML}</body></html>`);
+            printWindow.document.close();
+            printWindow.focus();
+            window.setTimeout(() => printWindow.print(), 250);
         }
 
         let REPORT_CARD_DATA = [];
@@ -5975,9 +6975,9 @@ $csrfToken = ame_csrf_token();
             if (!card) return;
             const subjectRows = card.subjects.length ? card.subjects.map(subject => `<tr><td>${escapeHTML(subject.subject)}</td><td>${Number(subject.average).toFixed(1)}%</td><td>${escapeHTML(subject.grade)} — ${escapeHTML(subject.descriptor)}</td></tr>`).join('') : '<tr><td colspan="3">No assessments recorded</td></tr>';
             const verificationUrl = card.verification_code ? `${location.origin}/verify-report.php?code=${encodeURIComponent(card.verification_code)}` : `${location.origin}/verify-report.php?code=PENDING_APPROVAL`;
-            const schoolLogo = card.school_code === 'AME-HS-01' ? `${location.origin}${appUrl('assets/brand/hillside-high.png')}` : '';
+            const schoolLogo = `${location.origin}${appUrl('assets/brand/ame-schools-board.png')}`;
             const popup = window.open('', '_blank', 'width=900,height=700');
-            popup.document.write(`<!doctype html><html><head><title>Report Card - ${escapeHTML(card.student_name)}</title><style>body{font-family:Arial,sans-serif;color:#17324d;margin:32px}.brand{display:flex;align-items:center;gap:18px;border-bottom:4px solid #0b5d3b;padding-bottom:12px}.brand img{width:82px;height:82px;object-fit:contain}.brand h1{margin:0 0 8px}.meta{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:20px 0}.box{border:1px solid #cbd5e1;padding:10px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #cbd5e1;padding:8px;text-align:left}.summary{margin-top:18px}.status{font-weight:bold;color:#0b5d3b}@media print{button{display:none}}</style></head><body><div class="brand">${schoolLogo ? `<img src="${escapeHTML(schoolLogo)}" alt="Hillside High School logo">` : ''}<div><h1>AME-SMS Term Report Card</h1><strong>${escapeHTML(card.school_name)}</strong></div></div><button onclick="window.print()">Print report card</button><div class="meta"><div class="box"><small>LEARNER</small><br><strong>${escapeHTML(card.student_name)}</strong></div><div class="box"><small>STUDENT NUMBER</small><br><strong>${escapeHTML(card.student_number)}</strong></div><div class="box"><small>CLASS</small><br><strong>${escapeHTML(card.class_name)}</strong></div><div class="box"><small>PERIOD</small><br><strong>Term ${Number(card.term)} • ${escapeHTML(card.academic_year)}</strong></div></div><table><thead><tr><th>Subject</th><th>Average</th><th>Descriptor</th></tr></thead><tbody>${subjectRows}</tbody></table><div class="summary"><p><strong>Overall average:</strong> ${card.overall_average === null ? 'Pending' : `${Number(card.overall_average).toFixed(1)}%`}</p><p><strong>Grade / Descriptor:</strong> ${escapeHTML(card.grade)} — ${escapeHTML(card.descriptor)}</p><p><strong>Class Position:</strong> ${card.class_rank === null ? 'Not ranked' : `#${Number(card.class_rank)}`}</p><p class="status">Promotion status: ${escapeHTML(card.promotion_status.replace('_', ' ').toUpperCase())}</p><p><small>Verification URL: ${escapeHTML(verificationUrl)}</small></p></div></body></html>`);
+            popup.document.write(`<!doctype html><html><head><title>Report Card - ${escapeHTML(card.student_name)}</title><style>body{font-family:Arial,sans-serif;color:#17324d;margin:32px}.brand{display:flex;align-items:center;gap:18px;border-bottom:4px solid #0b5d3b;padding-bottom:12px}.brand img{width:82px;height:82px;object-fit:contain}.brand h1{margin:0 0 8px}.meta{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:20px 0}.box{border:1px solid #cbd5e1;padding:10px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #cbd5e1;padding:8px;text-align:left}.summary{margin-top:18px}.status{font-weight:bold;color:#0b5d3b}@media print{button{display:none}}</style></head><body><div class="brand"><img src="${escapeHTML(schoolLogo)}" alt="AME Schools Board logo"><div><h1>AME-SMS Term Report Card</h1><strong>${escapeHTML(card.school_name)}</strong></div></div><button onclick="window.print()">Print report card</button><div class="meta"><div class="box"><small>LEARNER</small><br><strong>${escapeHTML(card.student_name)}</strong></div><div class="box"><small>STUDENT NUMBER</small><br><strong>${escapeHTML(card.student_number)}</strong></div><div class="box"><small>CLASS</small><br><strong>${escapeHTML(card.class_name)}</strong></div><div class="box"><small>PERIOD</small><br><strong>Term ${Number(card.term)} • ${escapeHTML(card.academic_year)}</strong></div></div><table><thead><tr><th>Subject</th><th>Average</th><th>Descriptor</th></tr></thead><tbody>${subjectRows}</tbody></table><div class="summary"><p><strong>Overall average:</strong> ${card.overall_average === null ? 'Pending' : `${Number(card.overall_average).toFixed(1)}%`}</p><p><strong>Grade / Descriptor:</strong> ${escapeHTML(card.grade)} — ${escapeHTML(card.descriptor)}</p><p><strong>Class Position:</strong> ${card.class_rank === null ? 'Not ranked' : `#${Number(card.class_rank)}`}</p><p class="status">Promotion status: ${escapeHTML(card.promotion_status.replace('_', ' ').toUpperCase())}</p><p><small>Verification URL: ${escapeHTML(verificationUrl)}</small></p></div></body></html>`);
             popup.document.close();
         }
 
@@ -6798,7 +7798,7 @@ $csrfToken = ame_csrf_token();
                 if (formHasUnsavedChanges(form) && !window.confirm('Discard document details and the selected file?')) return;
                 form.reset();
                 DOCUMENT_UPLOAD_FILE = null;
-                document.getElementById('document-upload-file-status').textContent = 'PDFs are stored unchanged; images are optimized while preserving their format.';
+                document.getElementById('document-upload-file-status').textContent = 'PDFs and Word documents are stored unchanged; images are optimized while preserving their format.';
                 document.getElementById('document-upload-status').textContent = '';
                 form.classList.add('hidden');
                 setFormStateBaseline(form);
@@ -6806,7 +7806,7 @@ $csrfToken = ame_csrf_token();
             }
             form.reset();
             DOCUMENT_UPLOAD_FILE = null;
-            document.getElementById('document-upload-file-status').textContent = 'PDFs are stored unchanged; images are optimized while preserving their format.';
+            document.getElementById('document-upload-file-status').textContent = 'PDFs and Word documents are stored unchanged; images are optimized while preserving their format.';
             document.getElementById('document-upload-status').textContent = '';
             setFormStateBaseline(form);
             form.classList.remove('hidden');
@@ -6821,11 +7821,22 @@ $csrfToken = ame_csrf_token();
             DOCUMENT_UPLOAD_FILE = file || null;
             status.className = 'mt-2 text-[11px] text-slate-500';
             if (!file) {
-                status.textContent = 'PDFs are stored unchanged; images are optimized while preserving their format.';
+                status.textContent = 'PDFs and Word documents are stored unchanged; images are optimized while preserving their format.';
                 return;
             }
             const extension = file.name.toLowerCase().split('.').pop();
             const fileMime = file.type || ({ pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp' }[extension] || '');
+            if (extension === 'docx') {
+                if (file.size > 10 * 1024 * 1024) {
+                    status.textContent = 'This Word document exceeds the 10 MB limit.';
+                    status.className = 'mt-2 text-[11px] text-rose-700';
+                    input.value = '';
+                    DOCUMENT_UPLOAD_FILE = null;
+                    return;
+                }
+                status.textContent = `Word document ready · ${formatDocumentSize(file.size)}. Documents are stored unchanged.`;
+                return;
+            }
             if (fileMime === 'application/pdf') {
                 if (file.size > 10 * 1024 * 1024) {
                     status.textContent = 'This PDF exceeds the 10 MB limit; PDF compression is not enabled.';
@@ -6838,7 +7849,7 @@ $csrfToken = ame_csrf_token();
                 return;
             }
             if (!['image/jpeg', 'image/png', 'image/webp'].includes(fileMime)) {
-                status.textContent = 'Choose a PDF, JPEG, PNG, or WebP document.';
+                status.textContent = 'Choose a PDF, DOCX, JPEG, PNG, or WebP document.';
                 status.className = 'mt-2 text-[11px] text-rose-700';
                 input.value = '';
                 DOCUMENT_UPLOAD_FILE = null;
@@ -6902,7 +7913,7 @@ $csrfToken = ame_csrf_token();
             const selectedFile = DOCUMENT_UPLOAD_FILE || (input.files && input.files[0]);
             const status = document.getElementById('document-upload-status');
             if (!selectedFile) {
-                status.textContent = 'Select a PDF or image document.';
+                status.textContent = 'Select a PDF, Word document, or image.';
                 status.className = 'text-xs text-rose-700';
                 return;
             }
@@ -6931,7 +7942,7 @@ $csrfToken = ame_csrf_token();
                 DOCUMENT_UPLOAD_FILE = null;
                 setFormStateBaseline(form);
                 form.classList.add('hidden');
-                document.getElementById('document-upload-file-status').textContent = 'PDFs are stored unchanged; images are optimized while preserving their format.';
+                document.getElementById('document-upload-file-status').textContent = 'PDFs and Word documents are stored unchanged; images are optimized while preserving their format.';
                 status.textContent = result.message;
                 status.className = 'text-xs text-emerald-700';
                 await loadDocumentsRepository();

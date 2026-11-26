@@ -47,12 +47,14 @@ function ame_initialize_database(): void
     ame_ensure_school_directory_schema();
     ame_ensure_staff_account_directory();
     ame_ensure_reporting_schema();
+    ame_ensure_financial_transaction_description_schema();
     ame_ensure_account_security_schema();
     ame_ensure_staff_reporting_schema();
     ame_ensure_school_meeting_schema();
     ame_ensure_school_assets_schema();
     ame_ensure_document_metadata_schema();
     ame_ensure_guardian_portal_schema();
+    ame_ensure_school_operations_schema();
 }
 
 function ame_ensure_guardian_portal_schema(): void
@@ -132,6 +134,68 @@ function ame_ensure_guardian_portal_schema(): void
         CONSTRAINT fk_guardian_messages_guardian FOREIGN KEY (guardian_user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
         CONSTRAINT fk_guardian_messages_student_school FOREIGN KEY (student_id, school_id) REFERENCES students (id, school_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
         CONSTRAINT fk_guardian_messages_replier FOREIGN KEY (replied_by_user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE SET NULL
+    ) ENGINE=InnoDB");
+}
+
+function ame_ensure_school_operations_schema(): void
+{
+    $pdo = ame_db();
+    $pdo->exec("CREATE TABLE IF NOT EXISTS disciplinary_cases (
+        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+        school_id BIGINT UNSIGNED NOT NULL,
+        student_id BIGINT UNSIGNED NOT NULL,
+        reporting_staff_member_id BIGINT UNSIGNED NOT NULL,
+        reported_by_user_id BIGINT UNSIGNED NOT NULL,
+        academic_year_id BIGINT UNSIGNED NOT NULL,
+        term TINYINT UNSIGNED NOT NULL,
+        class_name VARCHAR(80) NOT NULL,
+        incident_date DATE NOT NULL,
+        incident_type ENUM('bullying', 'fighting', 'disruption', 'property_damage', 'substance_use', 'attendance', 'other') NOT NULL,
+        description VARCHAR(2000) NOT NULL,
+        action_taken VARCHAR(1000) NULL,
+        status ENUM('reported', 'under_review', 'resolved') NOT NULL DEFAULT 'reported',
+        reviewed_by_user_id BIGINT UNSIGNED NULL,
+        reviewed_at DATETIME NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        PRIMARY KEY (id),
+        UNIQUE KEY uq_disciplinary_cases_id_school (id, school_id),
+        KEY idx_disciplinary_cases_school_period (school_id, academic_year_id, term, created_at),
+        KEY idx_disciplinary_cases_student (student_id, school_id, incident_date),
+        KEY idx_disciplinary_cases_reporter (reporting_staff_member_id, school_id, created_at),
+        CONSTRAINT fk_disciplinary_cases_school FOREIGN KEY (school_id) REFERENCES schools (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+        CONSTRAINT fk_disciplinary_cases_student_school FOREIGN KEY (student_id, school_id) REFERENCES students (id, school_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+        CONSTRAINT fk_disciplinary_cases_staff_school FOREIGN KEY (reporting_staff_member_id, school_id) REFERENCES staff_members (id, school_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+        CONSTRAINT fk_disciplinary_cases_year_school FOREIGN KEY (academic_year_id, school_id) REFERENCES academic_years (id, school_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+        CONSTRAINT fk_disciplinary_cases_reporter FOREIGN KEY (reported_by_user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+        CONSTRAINT fk_disciplinary_cases_reviewer FOREIGN KEY (reviewed_by_user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE SET NULL,
+        CONSTRAINT chk_disciplinary_cases_term CHECK (term BETWEEN 1 AND 3)
+    ) ENGINE=InnoDB");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS teacher_timetable_entries (
+        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+        school_id BIGINT UNSIGNED NOT NULL,
+        staff_member_id BIGINT UNSIGNED NOT NULL,
+        academic_year_id BIGINT UNSIGNED NOT NULL,
+        term TINYINT UNSIGNED NOT NULL,
+        day_of_week TINYINT UNSIGNED NOT NULL,
+        starts_at TIME NOT NULL,
+        ends_at TIME NOT NULL,
+        subject VARCHAR(120) NOT NULL,
+        class_name VARCHAR(80) NOT NULL,
+        room VARCHAR(80) NULL,
+        created_by_user_id BIGINT UNSIGNED NOT NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        PRIMARY KEY (id),
+        KEY idx_timetable_staff_period (staff_member_id, academic_year_id, term, day_of_week, starts_at),
+        KEY idx_timetable_school_period (school_id, academic_year_id, term, day_of_week, starts_at),
+        CONSTRAINT fk_timetable_school FOREIGN KEY (school_id) REFERENCES schools (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+        CONSTRAINT fk_timetable_staff_school FOREIGN KEY (staff_member_id, school_id) REFERENCES staff_members (id, school_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+        CONSTRAINT fk_timetable_year_school FOREIGN KEY (academic_year_id, school_id) REFERENCES academic_years (id, school_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+        CONSTRAINT fk_timetable_creator FOREIGN KEY (created_by_user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+        CONSTRAINT chk_timetable_term CHECK (term BETWEEN 1 AND 3),
+        CONSTRAINT chk_timetable_day CHECK (day_of_week BETWEEN 1 AND 6),
+        CONSTRAINT chk_timetable_time CHECK (ends_at > starts_at)
     ) ENGINE=InnoDB");
 }
 
@@ -218,6 +282,62 @@ function ame_ensure_school_directory_schema(): void
             'senior_leader_name' => $contact['senior_leader_name'] ?? null,
             'senior_leader_phone' => $contact['senior_leader_phone'] ?? null,
         ]);
+    }
+
+    ame_ensure_mantambe_school_locations();
+}
+
+function ame_ensure_mantambe_school_locations(): void
+{
+    $pdo = ame_db();
+    $schoolCount = $pdo->query("SELECT COUNT(*) FROM schools WHERE code IN ('AME-HS-02', 'AME-PR-04')")->fetchColumn();
+    if ((int) $schoolCount === 0) {
+        return;
+    }
+
+    $pdo->beginTransaction();
+    try {
+        $regionId = $pdo->query("SELECT id FROM regions WHERE code = 'SHI' LIMIT 1")->fetchColumn();
+        if ($regionId === false) {
+            throw new RuntimeException('The Shiselweni region is required to update Mantambe school locations.');
+        }
+
+        $constituencyName = 'Siselweni 1 Inkhundla';
+        $constituencyLookup = $pdo->prepare('SELECT id FROM constituencies WHERE region_id = :region_id AND name = :name LIMIT 1');
+        $constituencyLookup->execute(['region_id' => (int) $regionId, 'name' => $constituencyName]);
+        $constituencyId = $constituencyLookup->fetchColumn();
+        if ($constituencyId === false) {
+            $insertConstituency = $pdo->prepare('INSERT INTO constituencies (region_id, code, name)
+                VALUES (:region_id, :code, :name)
+                ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)');
+            $insertConstituency->execute([
+                'region_id' => (int) $regionId,
+                'code' => 'SHI-SIS-1',
+                'name' => $constituencyName,
+            ]);
+            $constituencyLookup->execute(['region_id' => (int) $regionId, 'name' => $constituencyName]);
+            $constituencyId = $constituencyLookup->fetchColumn();
+        }
+        if ($constituencyId === false) {
+            throw new RuntimeException('Could not create the Siselweni 1 constituency for Mantambe schools.');
+        }
+
+        $updateSchools = $pdo->prepare("UPDATE schools
+            SET region_id = :region_id, constituency_id = :constituency_id
+            WHERE code IN ('AME-HS-02', 'AME-PR-04')
+              AND (region_id <> :current_region_id OR constituency_id IS NULL OR constituency_id <> :current_constituency_id)");
+        $updateSchools->execute([
+            'region_id' => (int) $regionId,
+            'constituency_id' => (int) $constituencyId,
+            'current_region_id' => (int) $regionId,
+            'current_constituency_id' => (int) $constituencyId,
+        ]);
+        $pdo->commit();
+    } catch (Throwable $exception) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $exception;
     }
 }
 
@@ -1002,6 +1122,18 @@ function ame_ensure_account_security_schema(): void
     }
 }
 
+function ame_ensure_financial_transaction_description_schema(): void
+{
+    $pdo = ame_db();
+    $nullable = $pdo->query("SELECT is_nullable FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'financial_transactions' AND column_name = 'description' LIMIT 1")->fetchColumn();
+    if ($nullable !== 'YES') {
+        return;
+    }
+
+    $pdo->exec("UPDATE financial_transactions SET description = 'Description not recorded' WHERE description IS NULL OR TRIM(description) = ''");
+    $pdo->exec('ALTER TABLE financial_transactions MODIFY description VARCHAR(500) NOT NULL');
+}
+
 function ame_ensure_reporting_schema(): void
 {
     $pdo = ame_db();
@@ -1051,16 +1183,57 @@ function ame_dashboard_data(): array
         ]);
     }
 
-    $schools = [
-        ['id' => 'hillside_high', 'code' => 'AME-HS-01', 'name' => 'Hillside AME High School', 'region' => 'Hhohho', 'inkhundla' => 'Hhohho Inkhundla', 'level' => 'High', 'setting' => 'Urban Campus', 'enrolment' => 1108, 'teachers' => 48, 'classrooms' => 28, 'ratio' => '23:1', 'lat' => -26.4803111, 'lng' => 31.3506031, 'status' => 'Active', 'landStatus' => 'Freehold Title Verified', 'infraNote' => 'Principal residence redevelopment and drainage upgrades in progress under board oversight.', 'levyExpected' => 12450, 'levyCollected' => 9240],
-        ['id' => 'hillside_primary', 'code' => 'AME-PR-02', 'name' => 'Hillside AME Primary', 'region' => 'Hhohho', 'inkhundla' => 'Hhohho Inkhundla', 'level' => 'Primary', 'setting' => 'Urban Campus', 'enrolment' => 487, 'teachers' => 20, 'classrooms' => 16, 'ratio' => '24:1', 'lat' => -26.481408, 'lng' => 31.3504427, 'status' => 'Active', 'landStatus' => 'Freehold Title Verified', 'infraNote' => 'Primary classrooms refreshed and a new admin annex approved to ease congestion.', 'levyExpected' => 5600, 'levyCollected' => 4200],
-        ['id' => 'hhohho_primary', 'code' => 'AME-PR-03', 'name' => 'Hhohho AME Primary', 'region' => 'Hhohho', 'inkhundla' => 'Mahlangatja', 'level' => 'Primary', 'setting' => 'Rural Campus', 'enrolment' => 392, 'teachers' => 17, 'classrooms' => 14, 'ratio' => '23:1', 'lat' => -26.0217, 'lng' => 31.1642, 'status' => 'Active', 'landStatus' => 'Title Register Cleared', 'infraNote' => 'Administration block extension and water reticulation works are scheduled for completion in Q4.', 'levyExpected' => 4800, 'levyCollected' => 3900],
-        ['id' => 'mantambe_primary', 'code' => 'AME-PR-04', 'name' => 'Mantambe AME Primary', 'region' => 'Manzini', 'inkhundla' => 'Matsapha', 'level' => 'Primary', 'setting' => 'Urban Campus', 'enrolment' => 426, 'teachers' => 18, 'classrooms' => 15, 'ratio' => '24:1', 'lat' => -27.2575204, 'lng' => 31.4370517, 'status' => 'Active', 'landStatus' => 'Freehold Title Verified', 'infraNote' => 'Flush toilet block and staff houses are 90% complete with donor-supported materials on site.', 'levyExpected' => 4950, 'levyCollected' => 3500],
-        ['id' => 'mponono_primary', 'code' => 'AME-PR-05', 'name' => 'Mponono AME Primary', 'region' => 'Shiselweni', 'inkhundla' => 'Matsanjeni', 'level' => 'Primary', 'setting' => 'Rural Campus', 'enrolment' => 315, 'teachers' => 14, 'classrooms' => 12, 'ratio' => '22:1', 'lat' => -26.71132, 'lng' => 30.90407, 'status' => 'Active', 'landStatus' => 'Title Available', 'infraNote' => 'Classroom weatherproofing and solar lighting works remain a priority before the next term.', 'levyExpected' => 4200, 'levyCollected' => 2860],
-        ['id' => 'mavovokati_primary', 'code' => 'AME-PR-06', 'name' => 'Mavovokati AME Primary', 'region' => 'Shiselweni', 'inkhundla' => 'Matsanjeni', 'level' => 'Primary', 'setting' => 'Rural Campus', 'enrolment' => 292, 'teachers' => 13, 'classrooms' => 11, 'ratio' => '22:1', 'lat' => -26.8255675, 'lng' => 31.120143, 'status' => 'Active', 'landStatus' => 'Title Available', 'infraNote' => 'Soup kitchen renovation and admin block work approved through the Episcopal grant and district inspection.', 'levyExpected' => 4100, 'levyCollected' => 3324],
-        ['id' => 'latsamela_primary', 'code' => 'AME-PR-07', 'name' => 'Latsamela AME Primary', 'region' => 'Shiselweni', 'inkhundla' => 'Matsanjeni', 'level' => 'Primary', 'setting' => 'Rural Campus', 'enrolment' => 142, 'teachers' => 9, 'classrooms' => 8, 'ratio' => '16:1', 'lat' => -26.8408125, 'lng' => 31.4792656, 'status' => 'Active', 'landStatus' => 'Title Available', 'infraNote' => 'Teacher housing project and rainwater harvesting installation continue under grant funding.', 'levyExpected' => 3600, 'levyCollected' => 2740],
-        ['id' => 'chibidze_primary', 'code' => 'AME-PR-08', 'name' => 'Chibidze AME Primary', 'region' => 'Lubombo', 'inkhundla' => 'Malindza', 'level' => 'Primary', 'setting' => 'Rural Campus', 'enrolment' => 205, 'teachers' => 10, 'classrooms' => 9, 'ratio' => '21:1', 'lat' => -26.8793, 'lng' => 32.0238, 'status' => 'Active', 'landStatus' => 'Title Available', 'infraNote' => 'Classroom upkeep and sanitation improvements are scheduled to align with the Q1 maintenance cycle.', 'levyExpected' => 3550, 'levyCollected' => 2800],
-    ];
+    $schoolRows = $pdo->query(
+        "SELECT s.id, s.code, s.name, s.category, s.status, s.latitude, s.longitude,
+                r.name AS region_name, c.name AS constituency_name
+         FROM schools s
+         LEFT JOIN regions r ON r.id = s.region_id
+         LEFT JOIN constituencies c ON c.id = s.constituency_id
+         WHERE s.status = 'active'
+         ORDER BY s.name"
+    )->fetchAll();
+
+    $studentCounts = [];
+    foreach ($pdo->query("SELECT school_id, COUNT(*) AS total FROM students WHERE status = 'active' GROUP BY school_id")->fetchAll() as $row) {
+        $studentCounts[(int) $row['school_id']] = (int) $row['total'];
+    }
+    $staffCounts = [];
+    foreach ($pdo->query("SELECT school_id, COUNT(*) AS total FROM staff_members WHERE status = 'active' AND staff_category = 'teaching' GROUP BY school_id")->fetchAll() as $row) {
+        $staffCounts[(int) $row['school_id']] = (int) $row['total'];
+    }
+    $classroomCounts = [];
+    foreach ($pdo->query("SELECT school_id, COUNT(*) AS total FROM facilities WHERE LOWER(facility_type) LIKE '%classroom%' GROUP BY school_id")->fetchAll() as $row) {
+        $classroomCounts[(int) $row['school_id']] = (int) $row['total'];
+    }
+
+    foreach ($schoolRows as $row) {
+        $schoolId = (int) $row['id'];
+        $enrolment = $studentCounts[$schoolId] ?? 0;
+        $teachers = $staffCounts[$schoolId] ?? 0;
+        $classrooms = $classroomCounts[$schoolId] ?? 0;
+        $ratio = $teachers > 0 ? sprintf('%d:1', (int) round($enrolment / $teachers)) : 'N/A';
+        $category = trim((string) ($row['category'] ?? ''));
+        $schools[] = [
+            'id' => strtolower(str_replace(['-', ' '], '_', $row['code'])),
+            'code' => $row['code'],
+            'name' => $row['name'],
+            'region' => $row['region_name'] ?: 'Region not recorded',
+            'inkhundla' => $row['constituency_name'] ?: 'Inkhundla not recorded',
+            'level' => str_contains(strtolower($category), 'high') ? 'High' : 'Primary',
+            'setting' => $category !== '' ? $category : 'Campus',
+            'enrolment' => $enrolment,
+            'teachers' => $teachers,
+            'classrooms' => $classrooms,
+            'ratio' => $ratio,
+            'lat' => $row['latitude'] !== null ? (float) $row['latitude'] : null,
+            'lng' => $row['longitude'] !== null ? (float) $row['longitude'] : null,
+            'status' => 'Active',
+            'landStatus' => 'Registered school record',
+            'infraNote' => 'No profile notes recorded.',
+            'levyExpected' => 0,
+            'levyCollected' => 0,
+        ];
+    }
 
     $coordinateRows = $pdo->query('SELECT code, latitude, longitude FROM schools WHERE latitude IS NOT NULL AND longitude IS NOT NULL')->fetchAll();
     $coordinatesByCode = [];
@@ -1094,7 +1267,7 @@ function ame_dashboard_data(): array
         $levyReceiptsBySchool[$receiptRow['code']] = (float) $receiptRow['collected'];
     }
     foreach ($schools as &$school) {
-        $school['levyCollected'] += $levyReceiptsBySchool[$school['code']] ?? 0;
+        $school['levyCollected'] = $levyReceiptsBySchool[$school['code']] ?? 0;
     }
     unset($school);
 
@@ -1104,8 +1277,8 @@ function ame_dashboard_data(): array
             'id' => 'mantambe_high',
             'code' => 'AME-HS-02',
             'name' => 'Mantambe AME High School',
-            'region' => 'Manzini',
-            'inkhundla' => 'Matsapha',
+            'region' => 'Shiselweni',
+            'inkhundla' => 'Siselweni 1 Inkhundla',
             'level' => 'High',
             'lat' => $coordinatesByCode['AME-HS-02'][0],
             'lng' => $coordinatesByCode['AME-HS-02'][1],
@@ -1114,11 +1287,37 @@ function ame_dashboard_data(): array
         ];
     }
 
-    $disputedSchools = [
-        ['id' => 'mavovokati_disputed', 'code' => 'AME-DIS-01', 'name' => 'Mavovokati AME Disputed Site', 'region' => 'Shiselweni', 'inkhundla' => 'Matsanjeni', 'level' => 'Primary', 'setting' => 'Rural Land Link', 'enrolment' => 0, 'teachers' => 0, 'classrooms' => 0, 'ratio' => 'N/A', 'lat' => -27.1809, 'lng' => 31.6218, 'status' => 'Disputed', 'landStatus' => 'Under Traditional Authority Negotiation', 'infraNote' => 'Classroom flooring resurfacing pending land title settlement.', 'levyExpected' => 0, 'levyCollected' => 0],
-        ['id' => 'latsamela_disputed', 'code' => 'AME-DIS-02', 'name' => 'Latsamela AME Disputed Site', 'region' => 'Shiselweni', 'inkhundla' => 'Matsanjeni', 'level' => 'Primary', 'setting' => 'Rural Land Link', 'enrolment' => 0, 'teachers' => 0, 'classrooms' => 0, 'ratio' => 'N/A', 'lat' => -27.2010, 'lng' => 31.6938, 'status' => 'Disputed', 'landStatus' => 'Under Traditional Authority Negotiation', 'infraNote' => 'Teacher housing and waterworks are paused pending lease settlement.', 'levyExpected' => 0, 'levyCollected' => 0],
-        ['id' => 'malindza_disputed', 'code' => 'AME-DIS-03', 'name' => 'Malindza AME Disputed Site', 'region' => 'Lubombo', 'inkhundla' => 'Malindza', 'level' => 'Primary', 'setting' => 'Rural Land Link', 'enrolment' => 0, 'teachers' => 0, 'classrooms' => 0, 'ratio' => 'N/A', 'lat' => -26.9852, 'lng' => 32.1834, 'status' => 'Disputed', 'landStatus' => 'Under Traditional Authority Negotiation', 'infraNote' => 'Land access campaign remains open while the title verification process is concluded.', 'levyExpected' => 0, 'levyCollected' => 0],
-    ];
+    $disputedRows = $pdo->query(
+        "SELECT s.id, s.code, s.name, s.category, s.latitude, s.longitude,
+                r.name AS region_name, c.name AS constituency_name
+         FROM schools s
+         LEFT JOIN regions r ON r.id = s.region_id
+         LEFT JOIN constituencies c ON c.id = s.constituency_id
+         WHERE s.status = 'disputed'
+         ORDER BY s.name"
+    )->fetchAll();
+    foreach ($disputedRows as $row) {
+        $disputedSchools[] = [
+            'id' => strtolower(str_replace(['-', ' '], '_', $row['code'])),
+            'code' => $row['code'],
+            'name' => $row['name'],
+            'region' => $row['region_name'] ?: 'Region not recorded',
+            'inkhundla' => $row['constituency_name'] ?: 'Inkhundla not recorded',
+            'level' => str_contains(strtolower((string) $row['category']), 'high') ? 'High' : 'Primary',
+            'setting' => 'Registered disputed record',
+            'enrolment' => 0,
+            'teachers' => 0,
+            'classrooms' => 0,
+            'ratio' => 'N/A',
+            'lat' => $row['latitude'] !== null ? (float) $row['latitude'] : null,
+            'lng' => $row['longitude'] !== null ? (float) $row['longitude'] : null,
+            'status' => 'Disputed',
+            'landStatus' => 'Registered disputed record',
+            'infraNote' => 'No profile notes recorded.',
+            'levyExpected' => 0,
+            'levyCollected' => 0,
+        ];
+    }
     foreach ($disputedSchools as &$school) {
         if (isset($coordinatesByCode[$school['code']])) {
             [$school['lat'], $school['lng']] = $coordinatesByCode[$school['code']];
@@ -1126,14 +1325,21 @@ function ame_dashboard_data(): array
     }
     unset($school);
 
-    $documents = [
-        ['title' => 'AME Schools Uniform Policy Document (Primary & High)', 'meta' => 'Appendix E • Forest Green Jersey & Check Pattern Standard', 'category' => 'Governance', 'restrictedFinance' => false],
-        ['title' => 'Vuselelitsemba Education Foundation Constitution', 'meta' => 'Appendix D • Scholarship & Bursary Legal Framework', 'category' => 'Foundation', 'restrictedFinance' => false],
-        ['title' => 'Child Protection & Safeguarding Policy (2025/2026)', 'meta' => 'Section 5.4.1 • Mandatory Institutional Compliance', 'category' => 'Policy', 'restrictedFinance' => false],
-        ['title' => 'Infrastructure Improvement Dossier (E9,785,000)', 'meta' => 'Appendix B • Prioritized Projects & Gantt Chart', 'category' => 'Infrastructure', 'restrictedFinance' => false],
-        ['title' => 'Audited Financial Statements & Balance Sheet (2025)', 'meta' => 'Appendix E • Standard Bank Mbabane Reconciliation', 'category' => 'Financial', 'restrictedFinance' => true],
-        ['title' => 'School Levy Mobilization & RDF Grant Ledger', 'meta' => 'Section 5.1.2 • Institutional Levy Collection Audit', 'category' => 'Financial', 'restrictedFinance' => true],
-    ];
+    $documentRows = $pdo->query(
+        "SELECT COALESCE(NULLIF(title, ''), original_filename) AS title,
+                category, original_filename, created_at
+         FROM documents
+         ORDER BY created_at DESC
+         LIMIT 20"
+    )->fetchAll();
+    foreach ($documentRows as $row) {
+        $documents[] = [
+            'title' => $row['title'] ?: $row['original_filename'],
+            'meta' => 'Uploaded ' . substr((string) $row['created_at'], 0, 10),
+            'category' => $row['category'] ?: 'General',
+            'restrictedFinance' => strtolower((string) ($row['category'] ?? '')) === 'financial',
+        ];
+    }
 
     $auditQuery = $pdo->query("SELECT action_code, entity_type, entity_id, metadata, occurred_at FROM audit_events ORDER BY occurred_at DESC LIMIT 5");
     if ($auditQuery) {

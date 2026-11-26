@@ -30,9 +30,7 @@ if ($valid) {
 <body class="min-h-screen bg-slate-100 p-4 font-sans text-slate-900">
     <main class="mx-auto max-w-xl rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
         <?php if ($card): ?>
-            <?php if ($card['school_code'] === 'AME-HS-01'): ?>
-                <img src="<?php echo htmlspecialchars(ame_app_url('assets/brand/hillside-high.png'), ENT_QUOTES, 'UTF-8'); ?>" alt="Hillside High School logo" class="mb-4 h-20 w-20 object-contain">
-            <?php endif; ?>
+            <img src="<?php echo htmlspecialchars(ame_app_url('assets/brand/ame-schools-board.png'), ENT_QUOTES, 'UTF-8'); ?>" alt="AME Schools Board logo" class="mb-4 h-24 w-24 object-contain">
             <div class="text-xs font-bold uppercase tracking-wider text-emerald-700">Verified academic report card</div>
             <h1 class="mt-2 text-2xl font-bold text-slate-900"><?php echo htmlspecialchars(trim($card['first_name'] . ' ' . $card['last_name']), ENT_QUOTES, 'UTF-8'); ?></h1>
             <p class="mt-1 text-sm text-slate-600"><?php echo htmlspecialchars($card['student_number'] . ' • ' . $card['school_name'], ENT_QUOTES, 'UTF-8'); ?></p>

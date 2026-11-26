@@ -66,18 +66,22 @@ if ($transactionType === 'expenditure') {
     $receiptType = '';
 }
 
+if ($description === '' || mb_strlen($description, 'UTF-8') > 500) {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'message' => 'Enter a transaction description of 1 to 500 characters.']);
+    exit;
+}
+
 if (
     $rawSchoolId === ''
     || !$amountIsValid
     || !$channelIsValid
     || $receiptType === ''
     || !$dateIsValid
-    || $description === ''
-    || mb_strlen($description, 'UTF-8') > 500
     || mb_strlen($reference, 'UTF-8') > 100
 ) {
     http_response_code(400);
-    echo json_encode(['success' => false, 'message' => 'Provide a valid institution, amount, payment channel, receipt type, date, and description. Amounts must be positive with at most two decimal places; receipt dates cannot be in the future.']);
+    echo json_encode(['success' => false, 'message' => 'Provide a valid institution, amount, payment channel, receipt type, and date. Amounts must be positive with at most two decimal places; receipt dates cannot be in the future.']);
     exit;
 }
 $amount = number_format((float) $parsedAmount, 2, '.', '');

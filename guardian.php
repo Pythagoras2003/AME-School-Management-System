@@ -30,7 +30,7 @@ header('Pragma: no-cache');
         <span class="guardian-brand-emblems">
             <img src="<?php echo htmlspecialchars(ame_app_url('assets/brand/ame-methodist-episcopal.svg'), ENT_QUOTES, 'UTF-8'); ?>" alt="African Methodist Episcopal Church" width="32" height="38">
             <span class="guardian-emblem-divider" aria-hidden="true"></span>
-            <img src="<?php echo htmlspecialchars(ame_app_url('assets/brand/ame-schools-board.svg'), ENT_QUOTES, 'UTF-8'); ?>" alt="AME Schools Board" width="32" height="38">
+            <img src="<?php echo htmlspecialchars(ame_app_url('assets/brand/ame-schools-board.png'), ENT_QUOTES, 'UTF-8'); ?>" alt="AME Schools Board" width="36" height="42">
         </span>
         <span><strong>AME-SMS</strong><small>Guardian portal</small></span>
     </a>
@@ -54,7 +54,7 @@ header('Pragma: no-cache');
             <span class="guardian-privacy-badge"><span aria-hidden="true">✓</span> Staff-verified access</span>
         </div>
         <h1 id="welcome-heading">Your family dashboard</h1>
-        <p>See updates for learners linked to your account. Only approved reports, attendance, school notices and parent/guardian meetings are shown—not internal support notes or financial records.</p>
+        <p>See updates for learners linked to your account, including school-reported disciplinary cases. Only linked learner information is shown—not internal support notes or financial records.</p>
         <div id="portal-status" class="guardian-toast" role="status" aria-live="polite">Loading your linked school information…</div>
     </section>
     <section class="guardian-overview panel" aria-label="Family overview">
@@ -82,6 +82,13 @@ header('Pragma: no-cache');
                 <span id="notices-badge" class="guardian-count-badge">All caught up</span>
             </div>
             <div id="notices-list" class="stack"></div>
+        </section>
+        <section id="disciplinary-section" class="panel guardian-panel">
+            <div class="guardian-section-heading">
+                <div><h2>Disciplinary updates</h2><p class="muted">View-only reports from your linked learner’s school. Contact the principal with questions.</p></div>
+                <span id="disciplinary-cases-badge" class="guardian-count-badge">No cases</span>
+            </div>
+            <div id="disciplinary-cases-list" class="stack"></div>
         </section>
         <section class="panel guardian-panel">
             <div class="guardian-section-heading">
@@ -123,7 +130,7 @@ header('Pragma: no-cache');
 </main>
 <footer class="guardian-footer">
     <span>AME-SMS · Family access</span>
-    <span>Approved learner information only · No financial records or internal support notes</span>
+    <span>Linked learner information only · No financial records or internal support notes</span>
 </footer>
 </body>
 </html>

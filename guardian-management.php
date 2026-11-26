@@ -25,19 +25,156 @@ $schools = $actor['is_admin']
     <title>Guardian access | AME-SMS</title>
     <link rel="stylesheet" href="<?php echo htmlspecialchars(ame_app_url('assets/offline.css'), ENT_QUOTES, 'UTF-8'); ?>">
     <script defer src="<?php echo htmlspecialchars(ame_app_url('assets/pwa-register.js'), ENT_QUOTES, 'UTF-8'); ?>"></script>
+    <style>
+        .management-header {
+            position: sticky;
+            top: 0;
+            z-index: 20;
+            min-height: 68px;
+            padding-top: 9px;
+            padding-bottom: 9px;
+            box-shadow: 0 4px 16px #071b2e20;
+        }
+        .management-brand {
+            display: flex;
+            align-items: center;
+            gap: 11px;
+            color: #fff;
+            text-decoration: none;
+        }
+        .management-brand-emblems {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            padding: 5px 9px;
+            border: 1px solid #ffffff35;
+            border-radius: 12px;
+            background: #ffffff10;
+        }
+        .management-brand-emblems img { display: block; width: 29px; height: 38px; object-fit: contain; }
+        .management-emblem-divider { width: 1px; height: 27px; background: #ffffff45; }
+        .management-brand-copy { display: grid; gap: 2px; }
+        .management-brand-copy strong { font-size: 14px; letter-spacing: .02em; }
+        .management-brand-copy small { color: #c9d8e2; font-size: 11px; }
+        .management-header nav { gap: 8px; }
+        .management-header nav a { padding: 8px 10px; border-radius: 7px; }
+        .management-header nav a:hover { background: #ffffff12; }
+        .management-page { width: min(1180px, calc(100% - 32px)); margin-top: 28px; }
+        .management-hero {
+            position: relative;
+            overflow: hidden;
+            margin-bottom: 18px;
+            padding: clamp(22px, 4vw, 36px);
+            border: 1px solid #173c5b;
+            border-radius: 20px;
+            background: radial-gradient(circle at 92% 10%, #14b8a633, transparent 31%), linear-gradient(115deg, #0a2540, #103559);
+            color: #fff;
+            box-shadow: 0 16px 36px #0a25401c;
+        }
+        .management-hero .eyebrow { color: #7ee6d0; }
+        .management-hero h1 { margin-bottom: 10px; color: #fff; font-size: clamp(27px, 5vw, 39px); }
+        .management-hero > p:last-child { max-width: 820px; margin: 0; color: #d7e4eb; font-size: 14px; }
+        .management-hero-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            margin-bottom: 14px;
+            padding: 6px 10px;
+            border: 1px solid #ffffff35;
+            border-radius: 999px;
+            background: #ffffff12;
+            color: #e7fbf6;
+            font-size: 11px;
+            font-weight: 700;
+        }
+        .management-hero-badge span { color: #7ee6d0; }
+        .management-toolbar {
+            min-height: 68px;
+            margin-bottom: 18px;
+            padding: 12px 16px;
+            border: 1px solid #dce5eb;
+            border-radius: 13px;
+            background: #fff;
+            box-shadow: 0 4px 14px #0a25400a;
+        }
+        .management-school-control { display: flex; align-items: center; gap: 12px; }
+        .management-school-control label { flex: 0 0 auto; margin: 0; color: #475569; }
+        .management-school-control select { width: min(380px, 55vw); margin: 0; }
+        #page-status { color: #0b5d3b; font-size: 13px; }
+        #page-status:empty { display: none; }
+        #management-content[hidden] { display: none; }
+        .management-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); align-items: start; gap: 16px; }
+        .management-grid + .management-grid, .management-section { margin-top: 16px; }
+        .management-panel { min-width: 0; margin: 0; padding: clamp(16px, 2.5vw, 24px); border-color: #dfe7ec; border-radius: 15px; box-shadow: 0 5px 18px #0a25400a; }
+        .management-section-heading { margin-bottom: 15px; }
+        .management-section-heading h2 { margin: 0; color: #102b45; font-size: 17px; }
+        .management-section-heading p { margin: 5px 0 0; color: #64748b; font-size: 12px; }
+        .management-panel form > .button { margin-top: 3px; }
+        .management-panel input:focus, .management-panel select:focus, .management-panel textarea:focus {
+            border-color: #0f766e;
+            outline: 3px solid #0f766e24;
+        }
+        .management-panel .student-choices { max-height: 280px; background: #fbfcfd; }
+        .management-panel .student-choice:hover { background: #f0fdfa; }
+        .management-panel .table-wrap { border: 1px solid #edf1f4; border-radius: 10px; }
+        .management-panel table { min-width: 620px; }
+        .management-panel th { padding-top: 12px; padding-bottom: 12px; background: #f8fafc; }
+        .management-panel td { padding-top: 12px; padding-bottom: 12px; }
+        .management-panel .card { border-radius: 11px; }
+        .management-panel .secret-output { margin-bottom: 0; }
+        #page-status[role="status"]:not(:empty) { padding: 8px 11px; border-radius: 8px; background: #f0fdfa; }
+        .management-header a:focus-visible, .management-panel button:focus-visible {
+            outline: 3px solid #c59b27;
+            outline-offset: 2px;
+        }
+        @media (max-width: 760px) {
+            .management-grid { grid-template-columns: 1fr; }
+        }
+        @media (max-width: 650px) {
+            .management-header { align-items: center; }
+            .management-header nav { flex-direction: row; gap: 2px; }
+            .management-header nav a { padding: 7px 6px; font-size: 12px; }
+            .management-brand-emblems { gap: 5px; padding: 4px 6px; }
+            .management-brand-emblems img { width: 24px; height: 33px; }
+            .management-brand-copy small { font-size: 10px; }
+            .management-page { width: min(100% - 24px, 1180px); margin-top: 18px; }
+            .management-toolbar { align-items: stretch; }
+            .management-school-control { align-items: stretch; flex-direction: column; gap: 4px; width: 100%; }
+            .management-school-control select { width: 100%; }
+        }
+        @media (max-width: 420px) {
+            .management-header { gap: 7px; padding-right: 10px; padding-left: 10px; }
+            .management-brand { gap: 7px; }
+            .management-brand-emblems img:first-child { display: none; }
+            .management-emblem-divider { display: none; }
+            .management-brand-copy strong { font-size: 12px; }
+            .management-header nav a { font-size: 11px; }
+        }
+    </style>
 </head>
 <body>
-<header class="app-header">
-    <div><strong>AME-SMS</strong><span>Guardian access management</span></div>
-    <nav><a href="<?php echo htmlspecialchars(ame_app_url('index.php'), ENT_QUOTES, 'UTF-8'); ?>">Staff system</a><a href="<?php echo htmlspecialchars(ame_app_url('logout.php'), ENT_QUOTES, 'UTF-8'); ?>">Sign out</a></nav>
+<header class="app-header management-header">
+    <a class="management-brand" href="<?php echo htmlspecialchars(ame_app_url('index.php'), ENT_QUOTES, 'UTF-8'); ?>" aria-label="AME-SMS staff system home">
+        <span class="management-brand-emblems" aria-hidden="true">
+            <img src="<?php echo htmlspecialchars(ame_app_url('assets/brand/ame-methodist-episcopal.svg'), ENT_QUOTES, 'UTF-8'); ?>" alt="">
+            <span class="management-emblem-divider"></span>
+            <img src="<?php echo htmlspecialchars(ame_app_url('assets/brand/ame-schools-board.png'), ENT_QUOTES, 'UTF-8'); ?>" alt="">
+        </span>
+        <span class="management-brand-copy"><strong>AME-SMS</strong><small>Guardian access management</small></span>
+    </a>
+    <nav aria-label="Main navigation">
+        <a href="<?php echo htmlspecialchars(ame_app_url('index.php'), ENT_QUOTES, 'UTF-8'); ?>">Staff system</a>
+        <a href="<?php echo htmlspecialchars(ame_app_url('logout.php'), ENT_QUOTES, 'UTF-8'); ?>">Sign out</a>
+    </nav>
 </header>
-<main class="page">
-    <section class="intro">
-        <p class="eyebrow">Privacy-controlled access</p>
+<main class="page management-page">
+    <section class="management-hero">
+        <span class="management-hero-badge"><span aria-hidden="true">✓</span> Privacy-controlled access</span>
         <h1>Guardian accounts and communication</h1>
         <p>Only staff-verified learner links grant access. Guardians see approved report cards, attendance summaries, school notices and parent meetings—never internal case notes or school-wide financial records.</p>
     </section>
-    <div class="toolbar">
+    <div class="toolbar management-toolbar">
+        <div class="management-school-control">
         <?php if ($actor['is_admin']): ?>
             <label for="school-select">School</label>
             <select id="school-select">
@@ -47,13 +184,18 @@ $schools = $actor['is_admin']
                 <?php endforeach; ?>
             </select>
         <?php else: ?>
-            <strong><?php echo htmlspecialchars((string) $actor['school_name'], ENT_QUOTES, 'UTF-8'); ?></strong>
+            <strong>Managing guardians for <?php echo htmlspecialchars((string) $actor['school_name'], ENT_QUOTES, 'UTF-8'); ?></strong>
         <?php endif; ?>
+        </div>
         <span id="page-status" role="status" aria-live="polite"></span>
     </div>
     <div id="management-content" hidden>
-        <section class="panel">
-            <h2>Create a verified guardian link</h2>
+        <div class="management-grid">
+        <section id="guardian-link-section" class="panel management-panel">
+            <div class="management-section-heading">
+                <h2>Create a verified guardian link</h2>
+                <p>Add a guardian and connect them to active learners.</p>
+            </div>
             <p class="muted">Use a guardian’s unique email address. An existing guardian account can be linked to additional learners in this school. New accounts receive a one-time temporary password that must be changed at first sign-in.</p>
             <form id="guardian-link-form">
                 <div class="form-grid">
@@ -68,12 +210,20 @@ $schools = $actor['is_admin']
             </form>
             <p id="temporary-password" class="secret-output" hidden></p>
         </section>
-        <section class="panel">
-            <h2>Verified learner links</h2>
+        <section id="guardian-links-section" class="panel management-panel">
+            <div class="management-section-heading">
+                <h2>Verified learner links</h2>
+                <p>Review and revoke guardian access to learner records.</p>
+            </div>
             <div class="table-wrap"><table><thead><tr><th>Guardian</th><th>Learner</th><th>Linked</th><th>Status</th><th></th></tr></thead><tbody id="links-list"></tbody></table></div>
         </section>
-        <section class="panel">
-            <h2>Publish a guardian notice</h2>
+        </div>
+        <div class="management-grid">
+        <section id="guardian-notices-section" class="panel management-panel">
+            <div class="management-section-heading">
+                <h2>Publish a guardian notice</h2>
+                <p>Share school updates with linked guardians.</p>
+            </div>
             <form id="notice-form">
                 <div class="form-grid">
                     <label>Title<input name="title" maxlength="160" required></label>
@@ -84,12 +234,19 @@ $schools = $actor['is_admin']
             </form>
             <div id="notices-list" class="stack"></div>
         </section>
-        <section class="panel">
-            <h2>Meeting attendance responses</h2>
+        <section id="guardian-meetings-section" class="panel management-panel">
+            <div class="management-section-heading">
+                <h2>Meeting attendance responses</h2>
+                <p>See guardian replies to upcoming meetings.</p>
+            </div>
             <div id="meeting-responses-list" class="stack"></div>
         </section>
-        <section class="panel">
-            <h2>Guardian messages</h2>
+        </div>
+        <section id="guardian-messages-section" class="panel management-panel management-section">
+            <div class="management-section-heading">
+                <h2>Guardian messages</h2>
+                <p>Read incoming messages and respond on behalf of the school.</p>
+            </div>
             <div id="messages-list" class="stack"></div>
         </section>
     </div>

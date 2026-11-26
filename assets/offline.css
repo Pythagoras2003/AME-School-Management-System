@@ -95,7 +95,7 @@ th { color: #475569; font-size: 11px; text-transform: uppercase; }
     text-decoration: none;
 }
 .guardian-brand-emblems { display: flex; align-items: center; gap: 7px; padding: 5px 9px; border: 1px solid #ffffff35; border-radius: 12px; background: #ffffff10; }
-.guardian-brand-emblems img { display: block; width: 27px; height: 34px; object-fit: contain; }
+.guardian-brand-emblems img { display: block; width: 30px; height: 38px; object-fit: contain; }
 .guardian-emblem-divider { width: 1px; height: 27px; background: #ffffff45; }
 .guardian-brand > span:last-child { display: grid; gap: 2px; }
 .guardian-brand strong { font-size: 14px; letter-spacing: .02em; }
@@ -182,6 +182,13 @@ th { color: #475569; font-size: 11px; text-transform: uppercase; }
 .guardian-count-badge { border-color: #dce7ed; background: #f1f5f9; }
 .guardian-count-badge.is-pending { border-color: #f4d28a; background: #fff7e6; color: #8a5700; }
 .guardian-notice { align-items: flex-start; padding: 15px; border: 1px solid #e2e8f0; border-left: 4px solid #cbd5e1; border-radius: 12px; background: #fff; }
+.guardian-case-card { padding: 15px; border: 1px solid #e2e8f0; border-left: 4px solid #b91c1c; border-radius: 12px; background: #fff; }
+.guardian-case-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.guardian-case-heading h3 { margin: 8px 0 0; color: #102b45; font-size: 14px; }
+.guardian-case-meta, .guardian-case-reporter { display: block; margin: 8px 0; color: #64748b; font-size: 11px; }
+.guardian-case-description { margin: 10px 0; color: #334155; font-size: 13px; }
+.guardian-case-action { margin-top: 10px; padding: 10px 12px; border-left: 3px solid #0f766e; border-radius: 6px; background: #f0fdfa; color: #0f766e; font-size: 12px; }
+.guardian-case-action p { margin: 5px 0 0; color: #334155; }
 .guardian-notice.is-pending { border-color: #f3d89e; border-left-color: #d28a12; background: #fffcf5; }
 .guardian-notice-copy { min-width: 0; }
 .guardian-notice h3 { margin: 9px 0 4px; color: #102b45; font-size: 14px; }

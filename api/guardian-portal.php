@@ -53,6 +53,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     $attendanceByStudent = [];
     $attendanceRecent = [];
     $reportsByStudent = [];
+    $disciplinaryCases = [];
     $marks = implode(',', array_fill(0, count($studentIds), '?'));
     if ($studentIds) {
         $attendanceStmt = $pdo->prepare("SELECT student_id, school_id,
@@ -106,6 +107,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                 'approved_at' => $row['approved_at'],
             ];
         }
+        $disciplinaryStmt = $pdo->prepare("SELECT dc.id, dc.student_id, dc.school_id, sc.name AS school_name,
+                CONCAT(st.first_name, ' ', st.last_name) AS student_name,
+                CONCAT(reporter.first_name, ' ', reporter.last_name) AS teacher_name,
+                ay.name AS academic_year, dc.term, dc.class_name, dc.incident_date, dc.incident_type,
+                dc.description, dc.action_taken, dc.status, dc.created_at
+            FROM disciplinary_cases dc
+            JOIN students st ON st.id = dc.student_id AND st.school_id = dc.school_id
+            JOIN schools sc ON sc.id = dc.school_id AND sc.status = 'active'
+            JOIN academic_years ay ON ay.id = dc.academic_year_id AND ay.school_id = dc.school_id
+            JOIN users reporter ON reporter.id = dc.reported_by_user_id
+            WHERE dc.student_id IN ({$marks})
+              AND EXISTS (SELECT 1 FROM guardian_student_links l
+                  WHERE l.guardian_user_id = ? AND l.student_id = dc.student_id
+                    AND l.school_id = dc.school_id AND l.status = 'active'
+                    AND EXISTS (SELECT 1 FROM user_assignments ua JOIN roles guardian_role ON guardian_role.id = ua.role_id
+                        WHERE ua.user_id = l.guardian_user_id AND ua.school_id = l.school_id AND ua.is_active = 1
+                          AND guardian_role.code = 'GUARDIAN' AND (ua.active_from IS NULL OR ua.active_from <= CURDATE())
+                          AND (ua.active_to IS NULL OR ua.active_to >= CURDATE())))
+            ORDER BY dc.incident_date DESC, dc.id DESC");
+        $disciplinaryStmt->execute(array_merge($studentIds, [$guardianId]));
+        $disciplinaryCases = $disciplinaryStmt->fetchAll();
     }
 
     foreach ($students as &$student) {
@@ -167,6 +189,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         'students' => $students,
         'meetings' => $meetings->fetchAll(),
         'notices' => $notices->fetchAll(),
+        'disciplinary_cases' => $disciplinaryCases,
         'messages' => $messages->fetchAll(),
     ]);
     exit;

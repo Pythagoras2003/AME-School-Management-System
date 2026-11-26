@@ -26,7 +26,13 @@ $stmt = $pdo->prepare('SELECT d.storage_key, d.original_filename, d.media_type, 
 $stmt->execute($params);
 $document = $stmt->fetch();
 $canViewFinance = in_array($user['role_code'], ['SYSTEM_ADMIN', 'PRINCIPAL', 'BURSAR'], true);
-$allowedMediaTypes = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
+$allowedMediaTypes = [
+    'application/pdf',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'image/jpeg',
+    'image/png',
+    'image/webp',
+];
 if (!$document || !in_array($document['media_type'], $allowedMediaTypes, true) || (strcasecmp((string) $document['category'], 'Financial') === 0 && !$canViewFinance)) {
     http_response_code(404);
     exit('Document not found.');

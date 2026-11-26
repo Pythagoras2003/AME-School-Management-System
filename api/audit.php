@@ -53,16 +53,103 @@ $events = [];
 foreach ($stmt->fetchAll() as $row) {
     $metadata = json_decode((string) ($row['metadata'] ?? '{}'), true);
     $actor = trim((string) (($row['first_name'] ?? '') . ' ' . ($row['last_name'] ?? '')));
-    $detail = is_array($metadata) && !empty($metadata)
-        ? json_encode($metadata, JSON_UNESCAPED_UNICODE)
-        : ucfirst(str_replace('_', ' ', $row['action_code']));
+    $metadata = is_array($metadata) ? $metadata : [];
+    $action = (string) $row['action_code'];
+    $detail = '';
+
+    if (in_array($action, ['fee_receipt_recorded', 'levy_recorded'], true)) {
+        $amount = isset($metadata['amount']) ? 'E' . number_format((float) $metadata['amount'], 2) : '';
+        $category = trim((string) ($metadata['category'] ?? ''));
+        $detail = 'Recorded a school levy receipt' . ($amount !== '' ? ' of ' . $amount : '') . ($category !== '' ? ' for ' . $category : '') . '.';
+    } elseif ($action === 'school_expenditure_recorded') {
+        $amount = isset($metadata['amount']) ? 'E' . number_format((float) $metadata['amount'], 2) : '';
+        $description = trim((string) ($metadata['description'] ?? ''));
+        $detail = 'Recorded school expenditure' . ($amount !== '' ? ' of ' . $amount : '');
+        $detail .= $description !== '' ? ': ' . $description . '.' : '.';
+    } elseif ($action === 'staff_member_created' || $action === 'staff_member_updated') {
+        $name = trim((string) ($metadata['name'] ?? ''));
+        $detail = ($action === 'staff_member_created' ? 'Added ' : 'Updated ') . ($name !== '' ? 'staff member ' . $name : 'a staff record') . '.';
+    } elseif ($action === 'student_created' || $action === 'student_updated') {
+        $name = trim((string) ($metadata['student_name'] ?? $metadata['name'] ?? ''));
+        if ($action === 'student_created') {
+            $detail = $name !== '' ? 'Added learner ' . $name . '.' : 'Added a new learner record.';
+        } else {
+            $detail = $name !== '' ? 'Updated learner information for ' . $name . '.' : 'Updated learner information.';
+        }
+    } elseif ($action === 'class_attendance_saved') {
+        $className = trim((string) ($metadata['class_name'] ?? ''));
+        $count = isset($metadata['student_count']) ? (int) $metadata['student_count'] : 0;
+        $detail = 'Saved class attendance' . ($className !== '' ? ' for ' . $className : '') . ($count > 0 ? ' for ' . $count . ' learners' : '') . '.';
+    } elseif ($action === 'class_roster_imported') {
+        $className = trim((string) ($metadata['class_name'] ?? ''));
+        $count = isset($metadata['student_count']) ? (int) $metadata['student_count'] : 0;
+        $detail = 'Imported a class list' . ($className !== '' ? ' for ' . $className : '') . ($count > 0 ? ' with ' . $count . ' learners' : '') . '.';
+    } elseif ($action === 'document_uploaded') {
+        $detail = 'Uploaded a school document.';
+    } elseif ($action === 'document_verified') {
+        $detail = 'Verified a school document.';
+    } elseif ($action === 'document_verification_revoked') {
+        $detail = 'Removed verification from a school document.';
+    } elseif ($action === 'meeting_scheduled') {
+        $title = trim((string) ($metadata['title'] ?? ''));
+        $detail = $title !== '' ? 'Scheduled a meeting: ' . $title . '.' : 'Scheduled a meeting.';
+    } elseif ($action === 'school_location_updated') {
+        $detail = 'Updated the school location.';
+    } elseif ($action === 'password_changed') {
+        $detail = 'Changed a user password.';
+    } elseif ($action === 'learner_support_case_created') {
+        $detail = 'Opened a learner support case.';
+    } elseif ($action === 'learner_support_status_updated') {
+        $detail = 'Updated a learner support case.';
+    } elseif ($action === 'learner_support_case_reviewed') {
+        $detail = 'Reviewed a learner support case.';
+    } elseif ($action === 'disciplinary_case_reported') {
+        $detail = 'Submitted a disciplinary case report for principal and guardian review.';
+    } elseif ($action === 'disciplinary_case_status_updated') {
+        $detail = 'Updated the review status of a disciplinary case.';
+    } elseif ($action === 'teacher_timetable_entry_created') {
+        $detail = 'Added a teacher timetable period.';
+    } elseif ($action === 'teacher_timetable_entry_updated') {
+        $detail = 'Updated a teacher timetable period.';
+    } elseif ($action === 'teacher_timetable_entry_deleted') {
+        $detail = 'Removed a teacher timetable period.';
+    } else {
+        $messages = [
+            'user_created' => 'Created a user account.',
+            'user_updated' => 'Updated a user account.',
+            'user_deactivated' => 'Deactivated a user account.',
+            'facility_created' => 'Added a school facility.',
+            'facility_updated' => 'Updated a school facility.',
+            'guardian_linked' => 'Linked a guardian to a learner.',
+            'guardian_link_revoked' => 'Removed a guardian link.',
+        ];
+        $detail = $messages[$action] ?? 'Completed a recorded system update.';
+    }
+    $moduleLabels = [
+        'staff_member' => 'Staff',
+        'student' => 'Learners',
+        'student_attendance' => 'Attendance',
+        'teacher_class_roster' => 'Class lists',
+        'class_enrolment_report' => 'Class reports',
+        'document' => 'Documents',
+        'school_meeting' => 'Meetings',
+        'school_location' => 'School location',
+        'financial_transaction' => 'Finance',
+        'facility' => 'Facilities',
+        'learner_support_note' => 'Learner support',
+        'disciplinary_case' => 'Disciplinary cases',
+        'teacher_timetable_entry' => 'Teacher timetables',
+        'guardian' => 'Guardians',
+        'user' => 'User accounts',
+    ];
+    $module = $moduleLabels[(string) $row['entity_type']] ?? 'School system';
     $events[] = [
         'id' => (int) $row['id'],
         'time' => $row['occurred_at'],
         'actor' => $actor !== '' ? $actor : 'System',
         'role' => $row['role_name'] ?: 'System',
         'scope' => $row['school_name'] ?: 'All Schools',
-        'module' => ucfirst(str_replace('_', ' ', $row['entity_type'])),
+        'module' => $module,
         'action' => $row['action_code'],
         'outcome' => $row['outcome'],
         'detail' => $detail,

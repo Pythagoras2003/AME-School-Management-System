@@ -20,6 +20,8 @@ $allowedCategories = [
     'Governance',
     'Foundation',
     'Infrastructure',
+    'School Report',
+    'School Information',
     'Financial',
     'Vacancy Declaration',
     'Teacher Transfer',
@@ -152,7 +154,7 @@ if ($schoolId < 1) {
 }
 if (!isset($_FILES['document'])) {
     http_response_code(400);
-    echo json_encode(['success' => false, 'message' => 'Select a PDF or image document.']);
+    echo json_encode(['success' => false, 'message' => 'Select a PDF, Word document, or image.']);
     exit;
 }
 if ((int) $_FILES['document']['error'] !== UPLOAD_ERR_OK) {
@@ -177,9 +179,48 @@ if ((int) $file['size'] < 1 || (int) $file['size'] > 10485760 || !is_uploaded_fi
 
 $finfo = new finfo(FILEINFO_MIME_TYPE);
 $detectedMime = $finfo->file($file['tmp_name']);
+$docxMime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 $allowedImageMimes = ['image/jpeg', 'image/png', 'image/webp'];
 $isPdf = $detectedMime === 'application/pdf'
     && file_get_contents($file['tmp_name'], false, null, 0, 5) === '%PDF-';
+$isDocx = false;
+if (strtolower(pathinfo((string) $file['name'], PATHINFO_EXTENSION)) === 'docx') {
+    if (!class_exists(ZipArchive::class)) {
+        http_response_code(503);
+        echo json_encode(['success' => false, 'message' => 'Word document validation is unavailable on this server.']);
+        exit;
+    }
+
+    $archive = new ZipArchive();
+    $opened = $archive->open($file['tmp_name']);
+    if ($opened === true) {
+        $expandedSize = 0;
+        $safeArchive = $archive->numFiles <= 1000;
+        for ($index = 0; $safeArchive && $index < $archive->numFiles; $index++) {
+            $entry = $archive->statIndex($index);
+            if ($entry === false) {
+                $safeArchive = false;
+                break;
+            }
+            $expandedSize += (int) $entry['size'];
+            if ($expandedSize > 52428800) $safeArchive = false;
+        }
+
+        $contentTypesStat = $safeArchive ? $archive->statName('[Content_Types].xml') : false;
+        $contentTypes = $contentTypesStat !== false && (int) $contentTypesStat['size'] <= 1048576
+            ? $archive->getFromName('[Content_Types].xml')
+            : false;
+        $documentXmlStat = $safeArchive ? $archive->statName('word/document.xml') : false;
+        $documentXml = $documentXmlStat !== false && (int) $documentXmlStat['size'] <= 20971520
+            ? $archive->getFromName('word/document.xml')
+            : false;
+        $isDocx = is_string($contentTypes)
+            && str_contains($contentTypes, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml')
+            && is_string($documentXml)
+            && str_contains($documentXml, '<w:document');
+        $archive->close();
+    }
+}
 $imageInfo = $isPdf ? false : @getimagesize($file['tmp_name']);
 $isImage = is_array($imageInfo)
     && in_array($detectedMime, $allowedImageMimes, true)
@@ -187,11 +228,12 @@ $isImage = is_array($imageInfo)
     && $imageInfo['mime'] === $detectedMime
     && (int) $imageInfo[0] > 0
     && (int) $imageInfo[1] > 0;
-if (!$isPdf && !$isImage) {
+if (!$isPdf && !$isImage && !$isDocx) {
     http_response_code(415);
-    echo json_encode(['success' => false, 'message' => 'Only valid PDF, JPEG, PNG, or WebP documents are accepted.']);
+    echo json_encode(['success' => false, 'message' => 'Only valid PDF, DOCX, JPEG, PNG, or WebP documents are accepted.']);
     exit;
 }
+if ($isDocx) $detectedMime = $docxMime;
 if ($isImage && (int) $imageInfo[0] * (int) $imageInfo[1] > 12000000) {
     http_response_code(413);
     echo json_encode(['success' => false, 'message' => 'Image dimensions exceed the safe 12-megapixel limit. Resize the image and try again.']);
@@ -222,6 +264,7 @@ if ($filenameStem === '') $filenameStem = 'school-document';
 $filenameStem = mb_substr($filenameStem, 0, 220, 'UTF-8');
 $extensionByMime = [
     'application/pdf' => 'pdf',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document' => 'docx',
     'image/jpeg' => 'jpg',
     'image/png' => 'png',
     'image/webp' => 'webp',

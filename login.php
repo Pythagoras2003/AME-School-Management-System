@@ -95,7 +95,7 @@ $csrf = ame_csrf_token();
                 <div class="absolute -left-20 top-1/4 h-96 w-96 rounded-full border border-white/10"></div>
                 <div class="absolute -left-8 top-[30%] h-72 w-72 rounded-full border border-emerald-300/10"></div>
                 <img src="<?php echo htmlspecialchars(ame_app_url('assets/brand/ame-methodist-episcopal.svg'), ENT_QUOTES, 'UTF-8'); ?>" alt="" class="absolute -left-20 top-[30%] w-[25rem] -rotate-12 opacity-[0.075] blur-[0.3px]">
-                <img src="<?php echo htmlspecialchars(ame_app_url('assets/brand/ame-schools-board.svg'), ENT_QUOTES, 'UTF-8'); ?>" alt="" class="absolute -right-32 bottom-[-5rem] w-[29rem] rotate-12 opacity-[0.08] blur-[0.3px]">
+                <img src="<?php echo htmlspecialchars(ame_app_url('assets/brand/ame-schools-board.png'), ENT_QUOTES, 'UTF-8'); ?>" alt="" class="absolute -right-32 bottom-[-5rem] w-[29rem] rotate-12 opacity-[0.08] blur-[0.3px]">
                 <div class="absolute inset-0 bg-gradient-to-r from-[#0A2540]/15 via-transparent to-[#0A2540]/45"></div>
             </div>
             <div class="login-brand-top">
@@ -103,7 +103,7 @@ $csrf = ame_csrf_token();
                 <div class="flex items-center gap-3 rounded-full border border-white/15 bg-white/10 px-4 py-2 backdrop-blur-sm">
                     <img src="<?php echo htmlspecialchars(ame_app_url('assets/brand/ame-methodist-episcopal.svg'), ENT_QUOTES, 'UTF-8'); ?>" alt="African Methodist Episcopal Church" class="h-12 w-10 object-contain">
                     <span class="h-8 w-px bg-white/20"></span>
-                    <img src="<?php echo htmlspecialchars(ame_app_url('assets/brand/ame-schools-board.svg'), ENT_QUOTES, 'UTF-8'); ?>" alt="AME Schools Board" class="h-12 w-10 object-contain">
+                    <img src="<?php echo htmlspecialchars(ame_app_url('assets/brand/ame-schools-board.png'), ENT_QUOTES, 'UTF-8'); ?>" alt="AME Schools Board" class="h-14 w-12 object-contain">
                 </div>
             </div>
             <div class="login-brand-copy">

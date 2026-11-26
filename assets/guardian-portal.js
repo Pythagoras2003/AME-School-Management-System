@@ -105,6 +105,36 @@
         return unreadCount;
     }
 
+    function renderDisciplinaryCases() {
+        const cases = (portalData.disciplinary_cases || []).filter(record =>
+            selectedStudentId === 'all' || safeId(record.student_id) === safeId(selectedStudentId)
+        );
+        document.getElementById('disciplinary-cases-badge').textContent =
+            `${cases.length} case${cases.length === 1 ? '' : 's'}`;
+        const typeLabels = {
+            bullying: 'Bullying',
+            fighting: 'Fighting',
+            disruption: 'Class disruption',
+            property_damage: 'Property damage',
+            substance_use: 'Substance-related concern',
+            attendance: 'Attendance',
+            other: 'Other'
+        };
+        document.getElementById('disciplinary-cases-list').innerHTML = cases.map(record => `
+            <article class="guardian-case-card">
+                <div class="guardian-case-heading">
+                    <div><span class="guardian-school-tag">${escapeHtml(record.school_name)}</span>
+                        <h3>${escapeHtml(record.student_name)} · ${escapeHtml(typeLabels[record.incident_type] || 'Other')}</h3></div>
+                    <span class="guardian-status">${escapeHtml(readableStatus(record.status))}</span>
+                </div>
+                <p class="guardian-case-meta">Incident date: ${escapeHtml(record.incident_date)} · ${escapeHtml(record.academic_year)} · Term ${numericValue(record.term)} · Class ${escapeHtml(record.class_name)}</p>
+                <p class="message-body guardian-case-description">${escapeHtml(record.description)}</p>
+                ${record.action_taken ? `<div class="guardian-case-action"><strong>School action taken</strong><p class="message-body">${escapeHtml(record.action_taken)}</p></div>` : ''}
+                <small class="guardian-case-reporter">Reported by ${escapeHtml(record.teacher_name)} · Added ${escapeHtml(record.created_at)}</small>
+            </article>
+        `).join('') || '<p class="muted guardian-empty">No disciplinary updates have been reported for this family view.</p>';
+    }
+
     function renderAttendance(student) {
         const attendance = student.attendance_90_days || {};
         const total = numericValue(attendance.recorded_count);
@@ -239,6 +269,7 @@
         document.getElementById('stat-linked-learners').textContent = String(students.length);
         renderFilters(students);
         renderNotices();
+        renderDisciplinaryCases();
         renderStudents();
         renderMeetings();
         renderMessages();
@@ -258,13 +289,14 @@
         selectedStudentId = 'all';
         document.getElementById('welcome-heading').textContent = 'Your family dashboard';
         document.getElementById('learner-filter-pills').replaceChildren();
-        ['notices-list', 'students-list', 'meetings-list', 'messages-list'].forEach(id => {
+        ['notices-list', 'disciplinary-cases-list', 'students-list', 'meetings-list', 'messages-list'].forEach(id => {
             document.getElementById(id).replaceChildren();
         });
         document.getElementById('stat-unread-notices').textContent = '—';
         document.getElementById('stat-upcoming-meetings').textContent = '—';
         document.getElementById('stat-linked-learners').textContent = '—';
         document.getElementById('notices-badge').textContent = '—';
+        document.getElementById('disciplinary-cases-badge').textContent = '—';
         document.getElementById('thread-count').textContent = '—';
         document.getElementById('message-student').replaceChildren();
         messageForm.reset();
