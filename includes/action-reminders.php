@@ -6,9 +6,9 @@ function ame_action_reminder_sections_for_role(string $roleCode): ?array
 {
     $sections = [
         'SYSTEM_ADMIN' => ['issues', 'support', 'term_reports', 'guardian_messages'],
-        'PRINCIPAL' => ['issues', 'support', 'term_reports', 'guardian_messages'],
-        'SECRETARY' => ['issues', 'support'],
-        'TEACHER' => ['issues', 'support'],
+        'PRINCIPAL' => ['issues', 'support', 'term_reports', 'guardian_messages', 'meetings'],
+        'SECRETARY' => ['issues', 'support', 'meetings'],
+        'TEACHER' => ['issues', 'support', 'meetings'],
         'BURSAR' => ['issues'],
     ];
 
@@ -17,7 +17,7 @@ function ame_action_reminder_sections_for_role(string $roleCode): ?array
 
 function ame_action_reminder_school_scope(string $alias, ?int $schoolId): array
 {
-    if (!in_array($alias, ['i', 'n', 'r', 'm'], true)) {
+    if (!in_array($alias, ['i', 'n', 'r', 'm', 'sm'], true)) {
         throw new InvalidArgumentException('Unsupported action-reminder table alias.');
     }
 

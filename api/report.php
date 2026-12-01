@@ -414,17 +414,23 @@ if ($type === 'enrolment') {
     if ($term > 0) {
         $params['term'] = $term;
     }
+    $grade = trim((string) ($_GET['grade'] ?? ''));
+    $gradeClause = $grade !== '' ? ' AND LOWER(TRIM(e.grade_or_class)) = LOWER(:grade)' : '';
+    if ($grade !== '') {
+        $params['grade'] = $grade;
+    }
     $sql = 'SELECT s.name AS school, s.code AS school_code, ay.name AS academic_year, e.term, st.student_number, st.first_name, st.last_name, e.grade_or_class, e.enrolment_status, e.outcome_status
             FROM enrolments e
             JOIN schools s ON s.id = e.school_id
             JOIN academic_years ay ON ay.id = e.academic_year_id AND ay.school_id = e.school_id
             JOIN students st ON st.id = e.student_id AND st.school_id = e.school_id
-            WHERE ay.name = :year' . $schoolClause . $termClause . '
+            WHERE ay.name = :year' . $schoolClause . $termClause . $gradeClause . '
             ORDER BY s.name, e.term, st.last_name, st.first_name';
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
     $rows = $stmt->fetchAll();
-    $filename = 'enrolment_' . $year . '_term_' . ($term > 0 ? $term : 'all') . '.csv';
+    $gradeSuffix = $grade !== '' ? '_class_' . preg_replace('/[^a-z0-9]+/i', '_', $grade) : '';
+    $filename = 'enrolment_' . $year . '_term_' . ($term > 0 ? $term : 'all') . $gradeSuffix . '.csv';
 } elseif ($type === 'receipt_history') {
     $params = [];
     if ($requestedSchool !== null) {

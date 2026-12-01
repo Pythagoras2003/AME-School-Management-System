@@ -11,7 +11,6 @@ header('Pragma: no-cache');
 $dashboardData = ame_dashboard_data();
 $dashboardData = array_merge([
     'schools' => [],
-    'disputedSchools' => [],
     'mapLocations' => [],
     'documents' => [],
     'auditEvents' => [],
@@ -33,7 +32,6 @@ if ($currentUser['is_admin']) {
 }
 if (!$currentUser['is_admin']) {
     $dashboardData['schools'] = array_values(array_filter($dashboardData['schools'], static fn(array $school): bool => ($school['code'] ?? '') === $currentUser['school_code']));
-    $dashboardData['disputedSchools'] = [];
     $dashboardData['mapLocations'] = array_values(array_filter($dashboardData['mapLocations'], static fn(array $school): bool => ($school['code'] ?? '') === $currentUser['school_code']));
 }
 $teacherProfile = null;
@@ -57,9 +55,22 @@ $displayName = trim($currentUser['first_name'] . ' ' . $currentUser['last_name']
 $displayRole = $currentUser['role_name'] . ($currentUser['school_name'] ? ' • ' . $currentUser['school_name'] : ' • All Schools');
 $displayInitials = strtoupper(substr($currentUser['first_name'], 0, 1) . substr($currentUser['last_name'], 0, 1));
 $currentDate = new DateTimeImmutable('now', new DateTimeZone('Africa/Mbabane'));
+$currentAcademicYear = (int) $currentDate->format('Y');
 $currentAcademicTerm = min(3, (int) ceil((int) date('n') / 4));
 $schoolLogoPath = ame_app_url('assets/brand/ame-schools-board.png');
 $currentSchoolFilter = $currentUser['is_admin'] ? 'ALL' : $currentUser['school_code'];
+$currentSchoolRegion = 'Region not recorded';
+if (!$currentUser['is_admin']) {
+    foreach ($dashboardData['schools'] as $school) {
+        if (($school['code'] ?? '') === $currentUser['school_code']) {
+            $schoolRegion = trim((string) ($school['region'] ?? ''));
+            if ($schoolRegion !== '' && $schoolRegion !== 'Region not recorded') {
+                $currentSchoolRegion = $schoolRegion . ' Region';
+            }
+            break;
+        }
+    }
+}
 $csrfToken = ame_csrf_token();
 ?>
 <!DOCTYPE html>
@@ -508,6 +519,12 @@ $csrfToken = ame_csrf_token();
                             </button>
                         <?php endif; ?>
                     <?php endif; ?>
+                    <?php if ($currentUser['role_code'] === 'PRINCIPAL'): ?>
+                        <button onclick="switchTab('notes')" data-tab="notes" class="nav-btn w-full flex items-center gap-3 px-3 py-2 rounded-lg transition hover:bg-white/5 text-left">
+                            <i class="fa-solid fa-note-sticky w-4 text-center text-amber-300"></i>
+                            <span>My Notes</span>
+                        </button>
+                    <?php endif; ?>
                     <button onclick="switchTab('students')" data-tab="students" class="nav-btn w-full flex items-center gap-3 px-3 py-2 rounded-lg transition hover:bg-white/5 text-left">
                         <i class="fa-solid fa-user-graduate w-4 text-center text-indigo-400"></i>
                         <span><?php echo $currentUser['role_code'] === 'SECRETARY' ? 'School Student List' : 'Students & Enrolment'; ?></span>
@@ -681,14 +698,14 @@ $csrfToken = ame_csrf_token();
                     <!-- Right: Authenticated User -->
                     <div class="flex items-center gap-2">
                         <div id="action-reminders-root" class="relative">
-                            <button id="action-reminders-toggle" type="button" onclick="toggleActionReminders()" aria-expanded="false" aria-controls="action-reminders-panel" aria-label="Action reminders" class="relative inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50">
+                            <button id="action-reminders-toggle" type="button" onclick="toggleActionReminders()" aria-expanded="false" aria-controls="action-reminders-panel" aria-label="Notifications and reminders" class="relative inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50">
                                 <i class="fa-solid fa-bell" aria-hidden="true"></i>
                                 <span id="action-reminders-count" class="hidden absolute -right-1 -top-1 min-w-5 rounded-full bg-rose-600 px-1 text-center text-[10px] font-bold leading-5 text-white">0</span>
                             </button>
                             <section id="action-reminders-panel" class="hidden absolute right-0 top-full z-[70] mt-2 w-[min(90vw,24rem)] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl" aria-labelledby="action-reminders-title">
                                 <div class="flex items-center justify-between border-b border-slate-100 px-4 py-3">
                                     <div>
-                                        <h2 id="action-reminders-title" class="text-sm font-bold text-ame-navy">Action reminders</h2>
+                                        <h2 id="action-reminders-title" class="text-sm font-bold text-ame-navy">Notifications &amp; reminders</h2>
                                         <p class="mt-0.5 text-[11px] text-slate-500">Open items that may need your attention.</p>
                                     </div>
                                     <button type="button" onclick="loadActionReminders()" class="rounded-md border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50">Refresh</button>
@@ -755,14 +772,12 @@ $csrfToken = ame_csrf_token();
                         <div>
                             <div class="flex items-center gap-2 mb-1">
                                 <span class="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-300">18th Episcopal District • Kingdom of Eswatini</span>
-                                <span class="text-white/30">•</span>
-                                <span class="text-[11px] font-medium text-white/70">Academic Year 2026</span>
                             </div>
                             <h1 id="dash-heading" class="font-heading text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
                                 School Operations Overview
                             </h1>
                             <p id="dash-subheading" class="text-xs sm:text-sm text-slate-200 mt-1.5 max-w-2xl">
-                                A clear operational view of learner records, academic performance, staff and school priorities.
+                                Key performance indicators and priorities for your school.
                             </p>
                         </div>
                         <div class="flex flex-wrap items-center gap-2.5 shrink-0">
@@ -794,12 +809,12 @@ $csrfToken = ame_csrf_token();
                     <?php endif; ?>
 
                     <!-- 4 EXECUTIVE KPI STAT CARDS -->
-                    <div class="grid grid-cols-1 sm:grid-cols-2 <?php echo $disciplinaryCaseCount !== null ? 'xl:grid-cols-5' : 'xl:grid-cols-4'; ?> gap-4">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 <?php echo $disciplinaryCaseCount !== null ? 'xl:grid-cols-5' : 'xl:grid-cols-4'; ?> gap-4">
                         
                         <!-- KPI 1: Total Enrolment -->
-                        <div id="kpi-infrastructure-card" class="executive-kpi kpi-enrolment bg-white rounded-xl p-5 border shadow-card">
+                        <div id="kpi-enrolment-card" class="executive-kpi kpi-enrolment bg-white rounded-xl p-5 border shadow-card">
                             <div class="flex items-center justify-between">
-                                <span class="text-xs font-semibold text-slate-500">Total Learner Enrolment</span>
+                                <span class="text-xs font-semibold text-slate-500">Enrolled learners</span>
                                 <span class="w-8 h-8 rounded-lg bg-emerald-50 text-ame-green flex items-center justify-center text-sm">
                                     <i class="fa-solid fa-user-graduate"></i>
                                 </span>
@@ -810,7 +825,7 @@ $csrfToken = ame_csrf_token();
                                     <i class="fa-solid fa-arrow-up text-[9px]"></i> 2026 Roll
                                 </span>
                             </div>
-                            <p id="kpi-enrolment-foot" class="text-xs text-slate-500 mt-2">Across registered AME institutions</p>
+                            <p id="kpi-enrolment-foot" class="text-xs text-slate-500 mt-2">Enrolled this academic year</p>
                         </div>
 
                         <!-- KPI 2: Active Teaching Staff -->
@@ -833,24 +848,24 @@ $csrfToken = ame_csrf_token();
                         <!-- KPI 3: Infrastructure Portfolio -->
                         <div class="executive-kpi kpi-infrastructure bg-white rounded-xl p-5 border shadow-card">
                             <div class="flex items-center justify-between">
-                                <span class="text-xs font-semibold text-slate-500">Infrastructure Portfolio</span>
+                                <span class="text-xs font-semibold text-slate-500">Registered classrooms</span>
                                 <span class="w-8 h-8 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center text-sm">
                                     <i class="fa-solid fa-building-wheat"></i>
                                 </span>
                             </div>
                             <div class="mt-3 flex items-baseline justify-between">
-                                <span id="kpi-infra-val" class="kpi-value font-heading font-extrabold text-slate-900 tabular-nums">Live</span>
+                                <span id="kpi-infra-val" class="kpi-value font-heading font-extrabold text-slate-900 tabular-nums">0</span>
                                 <span id="kpi-classrooms-badge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 tabular-nums">
-                                    0 Classrooms
+                                    School total
                                 </span>
                             </div>
-                            <p id="kpi-infra-foot" class="text-xs text-slate-500 mt-2">Registered facilities</p>
+                            <p id="kpi-infra-foot" class="text-xs text-slate-500 mt-2">Classrooms recorded in the registry</p>
                         </div>
 
                         <!-- KPI 4: School Levy Collection (STRICTLY HIDDEN FOR SECRETARY) -->
                         <div id="kpi-finance-card" class="executive-kpi kpi-finance bg-white rounded-xl p-5 border shadow-card relative">
                             <div class="flex items-center justify-between">
-                                <span class="text-xs font-semibold text-slate-500">School Levy Mobilization</span>
+                                <span class="text-xs font-semibold text-slate-500">Levy collected</span>
                                 <span class="w-8 h-8 rounded-lg bg-ame-goldSoft text-ame-gold flex items-center justify-center text-sm border border-ame-gold/30">
                                     <i class="fa-solid fa-coins"></i>
                                 </span>
@@ -858,11 +873,11 @@ $csrfToken = ame_csrf_token();
                             <div class="mt-3 flex items-baseline justify-between">
                                 <span id="kpi-levy-val" class="kpi-value font-heading font-extrabold text-ame-green tabular-nums">E28,810</span>
                                 <span id="kpi-levy-pct" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-ame-green tabular-nums">
-                                    82.9%
+                                    —
                                 </span>
                             </div>
                             <div class="mt-2.5">
-                                <div class="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                                <div id="kpi-levy-progress" class="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
                                     <div id="kpi-levy-bar" class="bg-ame-green h-1.5 rounded-full transition-all duration-300" style="width: 82.9%"></div>
                                 </div>
                                 <div class="flex justify-between text-[11px] text-slate-400 mt-1 tabular-nums">
@@ -955,25 +970,29 @@ $csrfToken = ame_csrf_token();
 
                     <div id="early-warning-panel" class="rounded-xl border border-slate-200 bg-white shadow-card overflow-hidden">
                         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
-                            <div><h3 class="font-heading text-sm font-bold text-ame-navy">Early-warning watchlist</h3><p class="mt-1 text-xs text-slate-500">Risk is based on assessment performance, attendance, and overdue support follow-ups. Counts are per class/subject and may include the same learner more than once. Confirm alerts with the learner before acting.</p></div>
+                            <div><h3 class="font-heading text-sm font-bold text-ame-navy"><?php echo in_array($currentUser['role_code'], ['SYSTEM_ADMIN', 'PRINCIPAL'], true) ? 'Academic & support priorities' : 'Early-warning watchlist'; ?></h3><p class="mt-1 text-xs text-slate-500"><?php echo in_array($currentUser['role_code'], ['SYSTEM_ADMIN', 'PRINCIPAL'], true) ? 'Summary indicators for the selected school scope.' : 'Risk is based on assessment performance, attendance, and overdue support follow-ups.'; ?></p></div>
                             <div class="flex flex-wrap items-center gap-2">
                                 <label class="text-xs font-semibold text-slate-600">Year<input id="early-warning-year" type="number" min="2000" max="2100" value="<?php echo (int) date('Y'); ?>" onchange="loadEarlyWarnings()" class="ml-2 w-24 rounded-md border border-slate-300 px-2 py-2"></label>
                                 <label class="text-xs font-semibold text-slate-600">Term<select id="early-warning-term" onchange="loadEarlyWarnings()" class="ml-2 rounded-md border border-slate-300 bg-white px-2 py-2"><option value="1">Term 1</option><option value="2">Term 2</option><option value="3">Term 3</option></select></label>
                                 <button type="button" onclick="loadEarlyWarnings()" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700">Refresh alerts</button>
                             </div>
                         </div>
-                        <div id="early-warning-summary" class="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-7"></div>
-                        <div class="mx-4 mb-4 rounded-lg border border-slate-200 bg-slate-50 p-4">
-                            <div class="flex flex-wrap items-center justify-between gap-2"><h4 class="text-xs font-bold text-ame-navy">Support follow-ups needing attention</h4><span class="text-[11px] text-slate-500">Overdue and next 7 days · in-app only</span></div>
-                            <div id="early-warning-followups" class="mt-3 space-y-2"><p class="text-xs text-slate-500">Loading follow-ups…</p></div>
-                        </div>
-                        <div class="overflow-x-auto"><table class="w-full text-left text-xs"><thead class="bg-slate-50 text-[11px] uppercase text-slate-500"><tr><th class="px-4 py-3">Student</th><th class="px-4 py-3">Class / Subject</th><th class="px-4 py-3">Risk</th><th class="px-4 py-3">Indicators</th><th class="px-4 py-3">Support cases</th></tr></thead><tbody id="early-warning-body" class="divide-y divide-slate-100"><tr><td colspan="5" class="px-4 py-4 text-slate-500">Loading early-warning data…</td></tr></tbody></table></div>
+                        <div id="early-warning-summary" class="grid gap-3 p-4 sm:grid-cols-2 <?php echo in_array($currentUser['role_code'], ['SYSTEM_ADMIN', 'PRINCIPAL'], true) ? 'xl:grid-cols-4' : 'xl:grid-cols-7'; ?>"></div>
+                        <?php if (!in_array($currentUser['role_code'], ['SYSTEM_ADMIN', 'PRINCIPAL'], true)): ?>
+                            <div class="mx-4 mb-4 rounded-lg border border-slate-200 bg-slate-50 p-4">
+                                <div class="flex flex-wrap items-center justify-between gap-2"><h4 class="text-xs font-bold text-ame-navy">Support follow-ups needing attention</h4><span class="text-[11px] text-slate-500">Overdue or due within 7 days</span></div>
+                                <div id="early-warning-followups" class="mt-3 space-y-2"><p class="text-xs text-slate-500">Loading follow-ups…</p></div>
+                            </div>
+                        <?php endif; ?>
+                        <?php if (!in_array($currentUser['role_code'], ['SYSTEM_ADMIN', 'PRINCIPAL'], true)): ?>
+                            <div class="overflow-x-auto"><table class="w-full text-left text-xs"><thead class="bg-slate-50 text-[11px] uppercase text-slate-500"><tr><th class="px-4 py-3">Student</th><th class="px-4 py-3">Class / Subject</th><th class="px-4 py-3">Risk</th><th class="px-4 py-3">Indicators</th><th class="px-4 py-3">Support cases</th></tr></thead><tbody id="early-warning-body" class="divide-y divide-slate-100"><tr><td colspan="5" class="px-4 py-4 text-slate-500">Loading early-warning data…</td></tr></tbody></table></div>
+                        <?php endif; ?>
                     </div>
 
                     <?php if ($currentUser['is_admin'] || $currentUser['role_code'] === 'PRINCIPAL'): ?>
                         <section id="staff-contract-alert-panel" class="rounded-xl border border-amber-200 bg-white shadow-card overflow-hidden">
                             <div class="flex flex-wrap items-center justify-between gap-3 border-b border-amber-100 px-5 py-4">
-                                <div><h3 class="font-heading text-sm font-bold text-ame-navy">Staff contract & retirement reminders</h3><p class="mt-1 text-xs text-slate-500">Temporary contract countdowns and reminders within 12 months of the recorded permanent-teacher retirement date.</p></div>
+                                <div><h3 class="font-heading text-sm font-bold text-ame-navy">Staff reminders</h3><p class="mt-1 text-xs text-slate-500">Review contract dates and retirement details in the Staff Directory.</p></div>
                                 <button type="button" onclick="switchTab('staff')" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700">Open Staff Directory</button>
                             </div>
                             <div id="staff-contract-alerts" class="space-y-3 p-4" aria-live="polite"><p class="text-xs text-slate-500">Loading staff contract dates…</p></div>
@@ -987,8 +1006,8 @@ $csrfToken = ame_csrf_token();
                         <div id="dashboard-registry-panel" class="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
                             <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
                                 <div>
-                                    <h3 class="font-heading font-bold text-sm text-ame-navy">Institutional Registry Snapshot</h3>
-                                    <p class="text-xs text-slate-500">Click any institution to inspect full telemetry & infrastructure profile</p>
+                                    <h3 class="font-heading font-bold text-sm text-ame-navy">School comparison</h3>
+                                    <p class="text-xs text-slate-500">Enrolment and staffing across registered schools</p>
                                 </div>
                                 <button onclick="switchTab('schools')" class="text-xs font-semibold text-ame-green hover:text-ame-greenHover">View Full Directory →</button>
                             </div>
@@ -1014,23 +1033,32 @@ $csrfToken = ame_csrf_token();
                 </section>
 
                 <!-- ========================================================= -->
-                <!-- TAB 2: SCHOOLS REGISTRY (8 Active + 3 Disputed)           -->
+                <!-- TAB 2: SCHOOLS REGISTRY                                  -->
                 <!-- ========================================================= -->
                 <section id="view-schools" class="view-section hidden space-y-5">
                     <div class="bg-white rounded-xl p-5 border border-slate-200 shadow-card flex flex-wrap items-center justify-between gap-4">
                         <div>
-                            <h2 class="font-heading font-bold text-lg text-ame-navy">Central Registry of AME Schools</h2>
-                            <p class="text-xs text-slate-500">Live central registry of active and disputed school records.</p>
+                            <h2 class="font-heading font-bold text-lg text-ame-navy"><?php echo $currentUser['is_admin'] ? 'Central Registry of AME Schools' : 'Your School Registry'; ?></h2>
+                            <p class="text-xs text-slate-500"><?php echo $currentUser['is_admin'] ? 'Live central registry of active school records.' : 'School information scoped to your institution.'; ?></p>
                         </div>
                         <div class="flex flex-wrap items-center gap-2.5">
-                            <select id="region-filter" onchange="renderSchoolsDirectory()" class="text-xs border border-slate-300 rounded-lg px-3 py-2 bg-white font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-ame-green">
-                                <option value="ALL">All Regions (Eswatini)</option>
-                                <option value="Hhohho">Hhohho Region</option>
-                                <option value="Manzini">Manzini Region</option>
-                                <option value="Shiselweni">Shiselweni Region</option>
-                                <option value="Lubombo">Lubombo Region</option>
-                            </select>
-                            <input type="text" id="school-search-input" onkeyup="renderSchoolsDirectory()" placeholder="Filter by name or Inkhundla..." class="text-xs border border-slate-300 rounded-lg px-3.5 py-2 w-56 focus:outline-none focus:ring-2 focus:ring-ame-green">
+                            <?php if ($currentUser['is_admin']): ?>
+                                <select id="region-filter" onchange="renderSchoolsDirectory()" class="text-xs border border-slate-300 rounded-lg px-3 py-2 bg-white font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-ame-green">
+                                    <option value="ALL">All Regions (Eswatini)</option>
+                                    <option value="Hhohho">Hhohho Region</option>
+                                    <option value="Manzini">Manzini Region</option>
+                                    <option value="Shiselweni">Shiselweni Region</option>
+                                    <option value="Lubombo">Lubombo Region</option>
+                                </select>
+                            <?php else: ?>
+                                <span class="inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-ame-green">
+                                    <i class="fa-solid fa-location-dot" aria-hidden="true"></i>
+                                    <?php echo htmlspecialchars($currentSchoolRegion, ENT_QUOTES, 'UTF-8'); ?>
+                                </span>
+                            <?php endif; ?>
+                            <?php if ($currentUser['is_admin']): ?>
+                                <input type="text" id="school-search-input" onkeyup="renderSchoolsDirectory()" placeholder="Filter by name or Inkhundla..." class="text-xs border border-slate-300 rounded-lg px-3.5 py-2 w-56 focus:outline-none focus:ring-2 focus:ring-ame-green">
+                            <?php endif; ?>
                         </div>
                     </div>
 
@@ -1068,9 +1096,9 @@ $csrfToken = ame_csrf_token();
                         </div>
                         <div class="flex flex-wrap items-center gap-2">
                             <select id="enrolment-year-filter" onchange="loadStudentsData()" class="text-xs border border-slate-300 rounded-lg px-3 py-2 bg-white font-medium">
-                                <option value="2026">2026</option>
-                                <option value="2025">2025</option>
-                                <option value="2024">2024</option>
+                                <?php for ($year = $currentAcademicYear; $year >= max(2000, $currentAcademicYear - 4); $year--): ?>
+                                    <option value="<?php echo $year; ?>" <?php echo $year === $currentAcademicYear ? 'selected' : ''; ?>><?php echo $year; ?></option>
+                                <?php endfor; ?>
                             </select>
                             <select id="enrolment-term-filter" onchange="loadStudentsData()" class="text-xs border border-slate-300 rounded-lg px-3 py-2 bg-white font-medium">
                                 <option value="0">All terms</option>
@@ -1091,7 +1119,12 @@ $csrfToken = ame_csrf_token();
                                 <option value="High">High School (Form 1–5)</option>
                             </select>
                             <select id="student-grade-filter" aria-label="Filter by grade or form" onchange="renderStudentsTable()" class="text-xs border border-slate-300 rounded-lg px-3 py-2 bg-white font-medium">
-                                <option value="ALL">All grades / forms</option>
+                                <?php if ($currentUser['role_code'] === 'PRINCIPAL'): ?>
+                                    <option value="">Choose a form / class</option>
+                                    <option value="ALL">View all forms / classes</option>
+                                <?php else: ?>
+                                    <option value="ALL">All grades / forms</option>
+                                <?php endif; ?>
                             </select>
                             <input type="search" id="student-search-input" oninput="renderStudentsTable()" placeholder="Search name, student number, or class..." class="text-xs border border-slate-300 rounded-lg px-3.5 py-2 focus:outline-none focus:ring-2 focus:ring-ame-green">
                             <button onclick="downloadEnrolmentReport()" class="px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold text-xs hover:bg-slate-50 transition">
@@ -1139,11 +1172,17 @@ $csrfToken = ame_csrf_token();
                         </div>
                     <?php endif; ?>
 
-                    <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-card">
+                    <div id="student-filter-prompt" class="<?php echo $currentUser['role_code'] === 'PRINCIPAL' ? '' : 'hidden'; ?> rounded-xl border border-sky-200 bg-sky-50 p-5">
+                        <h3 class="font-heading text-sm font-bold text-ame-navy">Choose a form/class or view all to see learner records</h3>
+                        <p class="mt-1 text-xs text-slate-600">The current academic year is selected by default. Change it only to review a different year.</p>
+                        <p id="student-filter-status" class="mt-2 text-xs text-rose-700" aria-live="polite"></p>
+                    </div>
+                    <div id="student-results" class="<?php echo $currentUser['role_code'] === 'PRINCIPAL' ? 'hidden ' : ''; ?>space-y-5">
+                    <div id="student-enrolment-summary" class="rounded-xl border border-slate-200 bg-white p-4 shadow-card">
                         <div class="flex flex-wrap items-center justify-between gap-3"><div><h3 class="font-heading text-sm font-bold text-ame-navy">Enrolment totals by grade/form</h3><p class="text-xs text-slate-500">Counts include currently enrolled learner records in the selected year and term.</p></div><div id="student-enrolment-counts" class="flex flex-wrap gap-2 text-xs"></div></div>
                     </div>
 
-                    <div class="rounded-xl border border-amber-200 bg-white p-4 shadow-card">
+                    <div id="student-data-quality-card" class="rounded-xl border border-amber-200 bg-white p-4 shadow-card">
                         <div class="flex flex-wrap items-start justify-between gap-3">
                             <div><h3 class="font-heading text-sm font-bold text-ame-navy">Learner data quality</h3><p class="mt-1 text-xs text-slate-500">Possible duplicate names need human review; records are never merged automatically. Student number changes preserve the stable learner ID.</p></div>
                             <span id="student-data-quality-status" class="text-xs text-slate-500" aria-live="polite">Checking records…</span>
@@ -1175,6 +1214,7 @@ $csrfToken = ame_csrf_token();
                             <p id="student-list-pagination-summary" class="text-xs text-slate-500" aria-live="polite"></p>
                             <button id="student-list-show-more" type="button" onclick="showMoreStudents()" class="hidden rounded-md border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-ame-navy transition hover:bg-slate-50">Show more students</button>
                         </div>
+                    </div>
                     </div>
                 </section>
 
@@ -1320,7 +1360,7 @@ $csrfToken = ame_csrf_token();
                         <form id="school-meeting-form" onsubmit="scheduleSchoolMeeting(event)" class="rounded-xl border border-emerald-200 bg-emerald-50/40 p-5">
                             <div class="mb-3">
                                 <h3 class="font-heading text-sm font-bold text-ame-navy">Schedule a meeting</h3>
-                                <p class="mt-1 text-xs text-slate-600">Add a meeting title, audience, date, time, venue, and agenda.</p>
+                                <p class="mt-1 text-xs text-slate-600">Staff meetings remind school staff and teachers at 8:00 AM and 10:00 AM daily until the meeting, then again when it starts.</p>
                             </div>
                             <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                                 <?php if ($currentUser['is_admin']): ?>
@@ -2078,8 +2118,8 @@ $csrfToken = ame_csrf_token();
                     <div class="bg-white rounded-xl p-5 border border-slate-200 shadow-card">
                         <div class="flex flex-wrap items-center justify-between gap-4 mb-4">
                             <div>
-                                <h2 class="font-heading font-bold text-lg text-ame-navy">Geospatial Information & Eswatini School Network</h2>
-                                <p class="text-xs text-slate-500">Interactive GPS coordinates across Hhohho, Manzini, Shiselweni, and Lubombo regions (Section 8).</p>
+                                <h2 class="font-heading font-bold text-lg text-ame-navy">Geospatial Information & School Locations</h2>
+                                <p class="text-xs text-slate-500"><?php echo !$currentUser['is_admin'] ? 'Your school location and school-linked services. Other institutions are not shown.' : 'Interactive locations for active AME schools and their associated services.'; ?></p>
                             </div>
                             <div class="flex flex-wrap items-center gap-3">
                                 <div class="flex flex-wrap items-center gap-2 bg-slate-50 px-2.5 py-2 rounded-lg border border-slate-200 text-xs">
@@ -2087,18 +2127,19 @@ $csrfToken = ame_csrf_token();
                                     <button type="button" onclick="setMapBaseLayer('street')" class="map-base-layer-btn px-2.5 py-1.5 rounded-md border border-slate-300 bg-white text-slate-700 hover:border-ame-green hover:text-ame-green font-medium active-btn">Street</button>
                                     <button type="button" onclick="setMapBaseLayer('satellite')" class="map-base-layer-btn px-2.5 py-1.5 rounded-md border border-slate-300 bg-white text-slate-700 hover:border-ame-green hover:text-ame-green font-medium">Satellite</button>
                                 </div>
+                                <?php if (!$currentUser['is_admin']): ?>
+                                    <div class="flex items-center gap-2 bg-slate-50 px-3.5 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-700">
+                                        <span class="w-2.5 h-2.5 rounded-full bg-ame-green"></span> Your school only
+                                    </div>
+                                <?php else: ?>
                                 <div class="flex flex-wrap items-center gap-3 bg-slate-50 px-3.5 py-2 rounded-lg border border-slate-200 text-xs">
                                     <label class="inline-flex items-center gap-1.5 cursor-pointer font-medium text-slate-700">
                                         <input type="checkbox" id="layer-primary" checked onchange="updateMapLayers()" class="accent-ame-green rounded">
-                                        <span class="w-2.5 h-2.5 rounded-full bg-ame-green"></span> Primary (7)
+                                        <span class="w-2.5 h-2.5 rounded-full bg-ame-green"></span> Primary schools
                                     </label>
                                     <label class="inline-flex items-center gap-1.5 cursor-pointer font-medium text-slate-700">
                                         <input type="checkbox" id="layer-high" checked onchange="updateMapLayers()" class="accent-ame-navy rounded">
-                                        <span class="w-2.5 h-2.5 rounded-full bg-ame-navy"></span> High School (2)
-                                    </label>
-                                    <label class="inline-flex items-center gap-1.5 cursor-pointer font-medium text-slate-700">
-                                        <input type="checkbox" id="layer-disputed" checked onchange="updateMapLayers()" class="accent-rose-600 rounded">
-                                        <span class="w-2.5 h-2.5 rounded-full bg-rose-600"></span> Disputed Sites (3)
+                                        <span class="w-2.5 h-2.5 rounded-full bg-ame-navy"></span> High schools
                                     </label>
                                     <label class="inline-flex items-center gap-1.5 cursor-pointer font-medium text-slate-700">
                                         <input type="checkbox" id="layer-clinics" checked onchange="updateMapLayers()" class="accent-sky-600 rounded">
@@ -2109,6 +2150,7 @@ $csrfToken = ame_csrf_token();
                                         <span class="w-2.5 h-2.5 rounded-full bg-amber-600"></span> Police stations
                                     </label>
                                 </div>
+                                <?php endif; ?>
                             </div>
                         </div>
 
@@ -2120,15 +2162,20 @@ $csrfToken = ame_csrf_token();
                                 <div>
                                     <div id="location-editor" class="hidden mb-4 p-3.5 rounded-lg border border-emerald-200 bg-white space-y-3">
                                         <div class="flex items-center justify-between gap-2">
-                                            <h3 class="font-heading font-bold text-xs text-ame-navy"><i class="fa-solid fa-map-pin text-ame-green mr-1"></i> Edit School Location</h3>
-                                            <span class="text-[10px] font-semibold uppercase text-emerald-700">Administrator</span>
+                                            <h3 class="font-heading font-bold text-xs text-ame-navy"><i class="fa-solid fa-map-pin text-ame-green mr-1"></i> <?php echo $currentUser['is_admin'] ? 'Edit School Location' : 'Set Your School Pin'; ?></h3>
+                                            <span class="text-[10px] font-semibold uppercase text-emerald-700"><?php echo $currentUser['is_admin'] ? 'Administrator' : 'For verification'; ?></span>
                                         </div>
-                                        <label class="block text-[11px] font-semibold text-slate-600" for="location-school-select">School</label>
-                                        <select id="location-school-select" onchange="loadSelectedSchoolLocation()" class="w-full text-xs border border-slate-300 rounded-md px-2.5 py-2 bg-white text-slate-800">
-                                            <?php foreach (array_merge($dashboardData['schools'] ?? [], $dashboardData['disputedSchools'] ?? [], $dashboardData['mapLocations'] ?? []) as $locationSchool): ?>
-                                                <option value="<?php echo htmlspecialchars($locationSchool['code'], ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($locationSchool['name'], ENT_QUOTES, 'UTF-8'); ?></option>
-                                            <?php endforeach; ?>
-                                        </select>
+                                        <?php if ($currentUser['is_admin']): ?>
+                                            <label class="block text-[11px] font-semibold text-slate-600" for="location-school-select">School</label>
+                                            <select id="location-school-select" onchange="loadSelectedSchoolLocation()" class="w-full text-xs border border-slate-300 rounded-md px-2.5 py-2 bg-white text-slate-800">
+                                                <?php foreach (array_merge($dashboardData['schools'] ?? [], $dashboardData['mapLocations'] ?? []) as $locationSchool): ?>
+                                                    <option value="<?php echo htmlspecialchars($locationSchool['code'], ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($locationSchool['name'], ENT_QUOTES, 'UTF-8'); ?></option>
+                                                <?php endforeach; ?>
+                                            </select>
+                                        <?php else: ?>
+                                            <input id="location-school-select" type="hidden" value="<?php echo htmlspecialchars((string) ($currentUser['school_code'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>">
+                                            <p class="text-[11px] text-slate-500">Click your school on the map or enter its GPS coordinates. An administrator will verify submitted changes.</p>
+                                        <?php endif; ?>
                                         <div class="grid grid-cols-2 gap-2">
                                             <label class="text-[11px] font-semibold text-slate-600">Latitude
                                                 <input id="location-latitude" type="number" step="0.0000001" min="-90" max="90" class="mt-1 w-full text-xs font-mono border border-slate-300 rounded-md px-2.5 py-2" placeholder="-26.0000000">
@@ -2139,7 +2186,7 @@ $csrfToken = ame_csrf_token();
                                         </div>
                                         <p id="location-editor-status" class="text-[11px] text-slate-500" aria-live="polite">Click the map to set coordinates, or enter them above.</p>
                                         <button type="button" onclick="saveSchoolLocation()" class="w-full inline-flex items-center justify-center gap-2 rounded-md bg-ame-green px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800">
-                                            <i class="fa-solid fa-floppy-disk"></i> Save Location
+                                            <i class="fa-solid fa-floppy-disk"></i> <?php echo $currentUser['is_admin'] ? 'Save Location' : 'Submit Coordinates'; ?>
                                         </button>
                                     </div>
                                     <?php if ($currentUser['is_admin']): ?>
@@ -2169,20 +2216,56 @@ $csrfToken = ame_csrf_token();
                                     </div>
                                     <div id="map-telemetry-panel" class="space-y-3 text-xs">
                                         <div class="p-3.5 rounded-lg bg-white border border-slate-200 text-slate-500">
-                                            Select any pin on the Kingdom of Eswatini map to inspect GPS coordinates, Inkhundla constituency, enrolment capacity, and infrastructure notes.
+                                            <?php echo !$currentUser['is_admin'] ? 'Select your school pin to inspect its location and school details.' : 'Select a school pin to inspect its location, enrolment, and infrastructure details.'; ?>
                                         </div>
                                     </div>
-                                </div>
-                                <div class="mt-4 pt-3 border-t border-slate-200 space-y-1.5 text-[11px] text-slate-500">
-                                    <div class="flex justify-between"><span>Hhohho District:</span><strong class="text-slate-700">1 Active, 1 Disputed</strong></div>
-                                    <div class="flex justify-between"><span>Manzini District:</span><strong class="text-slate-700">2 Active (Urban)</strong></div>
-                                    <div class="flex justify-between"><span>Shiselweni District:</span><strong class="text-slate-700">5 Active, 1 Disputed</strong></div>
-                                    <div class="flex justify-between"><span>Lubombo District:</span><strong class="text-slate-700">1 Disputed (Malindza)</strong></div>
                                 </div>
                             </div>
                         </div>
                     </div>
                 </section>
+
+                <?php if ($currentUser['role_code'] === 'PRINCIPAL'): ?>
+                    <section id="view-notes" class="view-section hidden space-y-5">
+                        <div class="rounded-xl border border-slate-200 bg-white p-5 shadow-card">
+                            <div class="flex flex-wrap items-start justify-between gap-3">
+                                <div>
+                                    <h2 class="font-heading text-lg font-bold text-ame-navy">My Notes</h2>
+                                    <p class="mt-1 text-xs text-slate-500">Keep personal reminders and working notes for your school.</p>
+                                </div>
+                                <span class="inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-ame-green">
+                                    <i class="fa-solid fa-lock" aria-hidden="true"></i> Private to your account
+                                </span>
+                            </div>
+                            <p class="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">Only the principal account that creates a note can view, edit, or delete it.</p>
+                        </div>
+                        <div class="grid gap-5 lg:grid-cols-5">
+                            <form id="principal-note-form" onsubmit="savePrincipalNote(event)" class="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-card lg:col-span-2">
+                                <h3 id="principal-note-form-heading" class="font-heading text-sm font-bold text-ame-navy">Write a note</h3>
+                                <label class="block text-xs font-semibold text-slate-700">Title (optional)
+                                    <input id="principal-note-title" type="text" maxlength="160" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" placeholder="e.g. Follow up this week">
+                                </label>
+                                <label class="block text-xs font-semibold text-slate-700">Note
+                                    <textarea id="principal-note-content" required maxlength="10000" rows="8" class="mt-1 w-full resize-y rounded-md border border-slate-300 px-3 py-2 text-sm" placeholder="Write a reminder or working note..."></textarea>
+                                </label>
+                                <p id="principal-note-status" class="text-xs text-slate-500" aria-live="polite"></p>
+                                <div class="flex flex-wrap gap-2">
+                                    <button id="principal-note-save-button" type="submit" class="rounded-md bg-ame-green px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800">Save note</button>
+                                    <button id="principal-note-cancel-button" type="button" onclick="cancelPrincipalNoteEdit()" class="hidden rounded-md border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700">Cancel edit</button>
+                                </div>
+                            </form>
+                            <div class="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-card lg:col-span-3">
+                                <div class="flex items-center justify-between gap-3">
+                                    <h3 class="font-heading text-sm font-bold text-ame-navy">Saved notes</h3>
+                                    <span id="principal-notes-load-status" class="text-[11px] text-slate-500" aria-live="polite"></span>
+                                </div>
+                                <div id="principal-notes-list" class="space-y-3">
+                                    <p class="rounded-lg border border-dashed border-slate-300 px-4 py-6 text-center text-xs text-slate-500">Your saved notes will appear here.</p>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+                <?php endif; ?>
 
                 <!-- ========================================================= -->
                 <!-- TAB 8: REPORTS & ANALYTICS                                -->
@@ -2534,11 +2617,11 @@ $csrfToken = ame_csrf_token();
                 <section id="view-documents" class="view-section hidden space-y-5">
                     <div class="bg-white rounded-xl p-5 border border-slate-200 shadow-card flex flex-wrap items-center justify-between gap-4">
                         <div>
-                            <h2 class="font-heading font-bold text-lg text-ame-navy">Controlled Document Repository</h2>
-                            <p class="text-xs text-slate-500">Search titles, categories and tags; check expiry dates and verification status. Images are optimized before storage. Document text OCR is not enabled yet.</p>
+                            <h2 class="font-heading font-bold text-lg text-ame-navy"><?php echo $currentUser['role_code'] === 'TEACHER' ? 'Document Repository' : 'Controlled Document Repository'; ?></h2>
+                            <p class="text-xs text-slate-500"><?php echo $currentUser['role_code'] === 'TEACHER' ? 'Upload professional documents in Teacher Records. They are visible only to you, your principal, and system administrators; shared school documents remain available below.' : 'Search titles, categories and tags; check expiry dates and verification status. Images are optimized before storage. Document text OCR is not enabled yet.'; ?></p>
                         </div>
                         <button type="button" onclick="toggleDocumentUpload()" class="px-4 py-2 rounded-lg bg-ame-green text-white text-xs font-semibold hover:bg-ame-greenHover transition">
-                            <i class="fa-solid fa-cloud-arrow-up mr-1.5"></i> Upload Document
+                            <i class="fa-solid fa-cloud-arrow-up mr-1.5"></i> <?php echo $currentUser['role_code'] === 'TEACHER' ? 'Upload My Document' : 'Upload Document'; ?>
                         </button>
                     </div>
 
@@ -2548,7 +2631,17 @@ $csrfToken = ame_csrf_token();
                                 <label class="text-xs font-semibold text-slate-700">School<select name="school_id" required class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2"><option value="">Select school</option><?php foreach ($managedSchools as $managedSchool): ?><option value="<?php echo (int) $managedSchool['id']; ?>"><?php echo htmlspecialchars($managedSchool['name'], ENT_QUOTES, 'UTF-8'); ?></option><?php endforeach; ?></select></label>
                             <?php endif; ?>
                             <label class="text-xs font-semibold text-slate-700">Document title<input name="title" maxlength="255" required placeholder="e.g. Child Safeguarding Policy" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></label>
-                            <label class="text-xs font-semibold text-slate-700">Category<select name="category" required class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2"><option>Policy</option><option>Governance</option><option>Foundation</option><option>Infrastructure</option><option>School Report</option><option>School Information</option><?php if (in_array($currentUser['role_code'], ['SYSTEM_ADMIN', 'PRINCIPAL', 'BURSAR'], true)): ?><option>Financial</option><?php endif; ?><?php if ($currentUser['is_admin']): ?><option>Vacancy Declaration</option><option>Teacher Transfer</option><?php endif; ?></select></label>
+                            <label class="text-xs font-semibold text-slate-700">Category
+                                <select name="category" required class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2">
+                                    <?php if ($currentUser['role_code'] === 'TEACHER'): ?><option selected>Teacher Records</option><?php endif; ?>
+                                    <option>Policy</option><option>Governance</option><option>Foundation</option><option>Infrastructure</option><option>School Report</option><option>School Information</option>
+                                    <?php if (in_array($currentUser['role_code'], ['SYSTEM_ADMIN', 'PRINCIPAL', 'BURSAR'], true)): ?><option>Financial</option><?php endif; ?>
+                                    <?php if ($currentUser['is_admin']): ?><option>Vacancy Declaration</option><option>Teacher Transfer</option><?php endif; ?>
+                                </select>
+                            </label>
+                            <?php if ($currentUser['role_code'] === 'TEACHER'): ?>
+                                <p class="self-start rounded-lg border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900 sm:col-span-2 lg:col-span-3">Choose <strong>Teacher Records</strong> for documents private to you and your school leadership.</p>
+                            <?php endif; ?>
                             <label class="text-xs font-semibold text-slate-700">Search tags (comma-separated)<input name="tags" maxlength="500" placeholder="school report, term 2, 2026" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></label>
                             <label class="text-xs font-semibold text-slate-700">Expiry date (optional)<input name="expires_on" type="date" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></label>
                             <label class="text-xs font-semibold text-slate-700 sm:col-span-2 lg:col-span-1">PDF, Word document, or image (max 10 MB)<input id="document-upload-file" name="document" type="file" accept=".pdf,.docx,.jpg,.jpeg,.png,.webp,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png,image/webp" required onchange="prepareDocumentFile(event)" class="mt-1 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs"></label>
@@ -2923,12 +3016,11 @@ $csrfToken = ame_csrf_token();
     <script>
         // 1. AUTHENTIC DATASET FROM 2026 AME MID-YEAR CONFERENCE REPORT
         const APP_BASE_PATH = <?php echo json_encode(ame_app_base_path(), JSON_UNESCAPED_SLASHES); ?>;
+        const CURRENT_ACADEMIC_YEAR = <?php echo json_encode((string) $currentAcademicYear); ?>;
         const appUrl = path => `${APP_BASE_PATH}/${String(path).replace(/^\/+/, '')}`;
         const SCHOOLS = <?php echo json_encode($dashboardData['schools'], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES); ?>;
 
         const ADDITIONAL_MAP_LOCATIONS = <?php echo json_encode($dashboardData['mapLocations'], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES); ?>;
-
-        const DISPUTED_SCHOOLS = <?php echo json_encode($dashboardData['disputedSchools'], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES); ?>;
 
         let STUDENTS_DATA = [];
         const STUDENT_LIST_PAGE_SIZE = 15;
@@ -3012,10 +3104,12 @@ $csrfToken = ame_csrf_token();
         let currentSchoolFilter = CURRENT_USER.isAdmin ? 'ALL' : (SCHOOLS.find(school => school.code === CURRENT_USER.schoolCode)?.id || 'ALL');
         let currentMeetingSchoolCode = CURRENT_USER.isAdmin ? 'ALL' : (CURRENT_USER.schoolCode || '');
         let currentTab = 'dashboard';
+        let principalNotes = [];
+        let editingPrincipalNoteId = null;
         let enrolmentChart = null;
         let levyChart = null;
         let mapInstance = null;
-        let mapMarkers = { primary: [], high: [], disputed: [], clinics: [], police: [] };
+        let mapMarkers = { primary: [], high: [], clinics: [], police: [] };
         let mapBaseLayers = { street: null, satellite: null };
         let activeMapBaseLayer = 'street';
         let schoolProfileRequestId = 0;
@@ -3053,7 +3147,7 @@ $csrfToken = ame_csrf_token();
                 return;
             }
 
-            const allowedTargets = new Set(['issues', 'support', 'reports', 'guardian']);
+            const allowedTargets = new Set(['issues', 'support', 'reports', 'guardian', 'meetings']);
             list.innerHTML = items.map(item => {
                 const target = allowedTargets.has(item.target) ? item.target : '';
                 const highPriority = item.severity === 'high';
@@ -3097,7 +3191,9 @@ $csrfToken = ame_csrf_token();
                 if (requestId !== ACTION_REMINDER_REQUEST_ID) return;
                 badge.textContent = count > 99 ? '99+' : String(count);
                 badge.classList.toggle('hidden', count === 0);
-                button.title = count ? `${count} open action reminder${count === 1 ? '' : 's'}` : 'No open action reminders';
+                button.title = count
+                    ? `${count} notification${count === 1 ? '' : 's'} or reminder${count === 1 ? '' : 's'}`
+                    : 'No notifications or reminders';
                 renderActionReminders(result);
             } catch (error) {
                 if (requestId !== ACTION_REMINDER_REQUEST_ID) return;
@@ -3132,6 +3228,10 @@ $csrfToken = ame_csrf_token();
             }
             if (target === 'guardian') {
                 window.location.href = appUrl('guardian-management.php');
+                return;
+            }
+            if (target === 'meetings') {
+                switchTab('meetings');
             }
         }
 
@@ -3178,7 +3278,7 @@ $csrfToken = ame_csrf_token();
             }, 30000);
             window.setInterval(() => {
                 if (document.visibilityState === 'visible') loadActionReminders();
-            }, 300000);
+            }, 60000);
             document.addEventListener('visibilitychange', () => {
                 if (document.visibilityState === 'visible') loadGuardianMessageCount();
             });
@@ -3201,7 +3301,6 @@ $csrfToken = ame_csrf_token();
             loadAuditEvents();
             if (CURRENT_USER.canManageUsers) loadManagedUsers();
             if (CURRENT_USER.roleCode === 'TEACHER') {
-                addStudentMarkRow();
                 initializeOfflineAttendance().catch(error => {
                     const status = document.getElementById('offline-attendance-status');
                     if (status) status.textContent = error.message || 'Offline attendance could not be initialized.';
@@ -3210,7 +3309,12 @@ $csrfToken = ame_csrf_token();
             if (CURRENT_USER.isAdmin || CURRENT_USER.roleCode === 'PRINCIPAL') loadManagedAttendanceDevices();
             updateLocationEditorVisibility();
             loadSelectedSchoolLocation();
-            if (window.location.hash === '#users' && CURRENT_USER.canManageUsers) switchTab('users');
+            const requestedTab = new URLSearchParams(window.location.search).get('tab');
+            if (requestedTab && document.getElementById(`view-${requestedTab}`)) {
+                switchTab(requestedTab);
+            } else if (window.location.hash === '#users' && CURRENT_USER.canManageUsers) {
+                switchTab('users');
+            }
 
             // Global Cmd+K shortcut focus
             document.addEventListener('keydown', (e) => {
@@ -3455,7 +3559,7 @@ $csrfToken = ame_csrf_token();
 
             const roleTabs = {
                 system_admin: ['dashboard', 'gis', 'schools', 'students', 'staff', 'finance', 'meetings', 'infrastructure', 'school-issues', 'discipline', 'timetable', 'reports', 'documents', 'audit', 'users'],
-                principal: ['dashboard', 'gis', 'schools', 'students', 'staff', 'finance', 'meetings', 'infrastructure', 'school-issues', 'discipline', 'timetable', 'reports', 'documents', 'audit', 'users'],
+                principal: ['dashboard', 'gis', 'schools', 'students', 'staff', 'finance', 'meetings', 'infrastructure', 'school-issues', 'discipline', 'timetable', 'reports', 'documents', 'audit', 'users', 'notes'],
                 bursar: ['dashboard', 'finance', 'reports', 'documents', 'school-issues'],
                 secretary: ['dashboard', 'schools', 'students', 'meetings', 'staff', 'reports', 'documents', 'school-issues'],
                 teacher: ['dashboard', 'my-class', 'class-list', 'attendance', 'discipline', 'timetable', 'meetings', 'documents', 'school-issues']
@@ -3471,14 +3575,14 @@ $csrfToken = ame_csrf_token();
                 view.classList.toggle('hidden', !allowed || tab !== currentTab);
             });
             if (!allowedTabs.includes(currentTab)) switchTab('dashboard');
-            document.getElementById('kpi-infrastructure-card').classList.toggle('hidden', !['system_admin', 'principal'].includes(currentRole));
-            document.getElementById('chart-enrolment-wrapper').classList.toggle('hidden', currentRole === 'bursar');
-            document.getElementById('dashboard-registry-panel').classList.toggle('hidden', currentRole === 'bursar');
+            document.getElementById('kpi-enrolment-card').classList.toggle('hidden', !['system_admin', 'principal'].includes(currentRole));
+            document.getElementById('chart-enrolment-wrapper').classList.toggle('hidden', currentRole !== 'system_admin');
+            document.getElementById('dashboard-registry-panel').classList.toggle('hidden', currentRole !== 'system_admin');
 
             // Toggle Financial UI (Section 6.1 & 12)
             document.getElementById('nav-finance').classList.toggle('hidden', !hasFinance);
             document.getElementById('kpi-finance-card').classList.toggle('hidden', !hasFinance);
-            document.getElementById('chart-levy-wrapper').classList.toggle('hidden', !hasFinance);
+            document.getElementById('chart-levy-wrapper').classList.toggle('hidden', !hasFinance || currentRole === 'principal');
             document.getElementById('secretary-academic-panel').classList.toggle('hidden', hasFinance);
             document.getElementById('dash-primary-action').classList.toggle('hidden', !hasFinance || CURRENT_USER.isAdmin);
             document.getElementById('report-financial-card').classList.toggle('hidden', !hasFinance);
@@ -4695,6 +4799,10 @@ $csrfToken = ame_csrf_token();
                     mark: row?.querySelector('[name="marks[]"]')?.value.trim() || ''
                 };
             }).filter(row => row.name);
+            if (studentRows.length === 0) {
+                status.textContent = 'Select a student from the class register or add a new student before saving marks.';
+                return;
+            }
             if (studentRows.length > 0) {
                 data.delete('student_count');
                 data.delete('student_names[]');
@@ -4722,7 +4830,6 @@ $csrfToken = ame_csrf_token();
                 const currentRows = document.getElementById('student-mark-rows');
                 if (currentRows) {
                     currentRows.innerHTML = '';
-                    addStudentMarkRow();
                 }
                 updateTeacherStudentCount();
                 loadClassReports();
@@ -5106,14 +5213,21 @@ $csrfToken = ame_csrf_token();
         }
 
         function downloadEnrolmentReport() {
+            const year = document.getElementById('enrolment-year-filter')?.value || CURRENT_ACADEMIC_YEAR;
+            const grade = document.getElementById('student-grade-filter')?.value ?? '';
+            if (CURRENT_USER.roleCode === 'PRINCIPAL' && !grade) {
+                showToast('Choose a form/class or select View all before downloading enrolment records.', 'error');
+                return;
+            }
             const params = new URLSearchParams({
                 type: 'enrolment', format: 'csv',
-                year: document.getElementById('enrolment-year-filter').value,
+                year,
                 term: document.getElementById('enrolment-term-filter').value,
                 school: CURRENT_USER.isAdmin
                     ? (document.getElementById('student-school-filter')?.value || 'ALL')
                     : CURRENT_USER.schoolCode
             });
+            if (grade && grade !== 'ALL') params.set('grade', grade);
             window.location.href = appUrl(`api/report.php?${params}`);
         }
 
@@ -5125,45 +5239,56 @@ $csrfToken = ame_csrf_token();
             const classrooms = scoped.reduce((acc, s) => acc + s.classrooms, 0);
             const levyExp = scoped.reduce((acc, s) => acc + s.levyExpected, 0);
             const levyCol = scoped.reduce((acc, s) => acc + s.levyCollected, 0);
-            const levyPct = levyExp > 0 ? ((levyCol / levyExp) * 100).toFixed(1) : '0.0';
+            const levyPct = levyExp > 0 ? ((levyCol / levyExp) * 100).toFixed(1) : null;
 
             document.getElementById('kpi-enrolment').textContent = enrolment.toLocaleString();
             document.getElementById('kpi-teachers').textContent = teachers.toLocaleString();
-            document.getElementById('kpi-classrooms-badge').textContent = `${classrooms} Classrooms`;
+            document.getElementById('kpi-infra-val').textContent = classrooms.toLocaleString();
 
             if (currentSchoolFilter === 'ALL') {
-                document.getElementById('dash-heading').textContent = 'AME Schools Board School Overview';
+                document.getElementById('dash-heading').textContent = 'AME Schools Board Overview';
+                document.getElementById('dash-subheading').textContent = 'Network-wide indicators and school comparisons.';
                 document.getElementById('kpi-enrolment-foot').textContent = 'Across all registered AME institutions';
                 const ratio = teachers > 0 ? `${Math.round(enrolment / teachers)}:1 Avg Ratio` : 'N/A Avg Ratio';
                 document.getElementById('kpi-ratio-badge').textContent = ratio;
-                document.getElementById('kpi-infra-val').textContent = 'Live';
                 document.getElementById('kpi-infra-foot').textContent = 'Registered facilities across active schools';
+                document.getElementById('kpi-classrooms-badge').textContent = 'Network total';
             } else {
                 const s = scoped[0] || SCHOOLS.find(school => school.code === CURRENT_USER.schoolCode);
                 if (!s) return;
-                document.getElementById('dash-heading').textContent = `${s.name} — School Overview`;
-                document.getElementById('kpi-enrolment-foot').textContent = `${s.region} Region • ${s.inkhundla} Inkhundla`;
+                document.getElementById('dash-heading').textContent = `${s.name} Overview`;
+                document.getElementById('dash-subheading').textContent = currentRole === 'principal'
+                    ? 'Key indicators and priority actions for your school.'
+                    : `Overview for ${s.name}.`;
+                document.getElementById('kpi-enrolment-foot').textContent = 'Enrolled learners this academic year';
                 document.getElementById('kpi-ratio-badge').textContent = `${s.ratio} Ratio`;
-                document.getElementById('kpi-infra-val').textContent = 'Live';
-                document.getElementById('kpi-infra-foot').textContent = `${s.setting} • Code: ${s.code}`;
+                document.getElementById('kpi-infra-foot').textContent = 'Classrooms recorded for this school';
+                document.getElementById('kpi-classrooms-badge').textContent = 'School total';
             }
 
             // Financial KPI
             document.getElementById('kpi-levy-val').textContent = `E${levyCol.toLocaleString()}`;
-            document.getElementById('kpi-levy-pct').textContent = `${levyPct}%`;
-            document.getElementById('kpi-levy-target').textContent = `Target: E${levyExp.toLocaleString()}`;
-            document.getElementById('kpi-levy-bar').style.width = `${Math.min(100, levyPct)}%`;
+            document.getElementById('kpi-levy-pct').textContent = levyPct === null ? '—' : `${levyPct}%`;
+            document.getElementById('kpi-levy-target').textContent = levyPct === null ? 'Target not set' : `Target: E${levyExp.toLocaleString()}`;
+            document.getElementById('kpi-levy-progress').classList.toggle('hidden', levyPct === null);
+            document.getElementById('kpi-levy-bar').style.width = levyPct === null ? '0%' : `${Math.min(100, Number(levyPct))}%`;
 
             // Update Chart Highlights
+            const chartSchools = currentRole === 'system_admin' ? SCHOOLS : getScopedSchools();
             if (enrolmentChart) {
-                enrolmentChart.data.datasets[0].backgroundColor = SCHOOLS.map(s =>
+                enrolmentChart.data.labels = chartSchools.map(s => s.name.replace(' AME ', ' '));
+                enrolmentChart.data.datasets[0].data = chartSchools.map(s => s.enrolment);
+                enrolmentChart.data.datasets[1].data = chartSchools.map(s => s.classrooms * 35);
+                enrolmentChart.data.datasets[0].backgroundColor = chartSchools.map(s =>
                     (currentSchoolFilter === 'ALL' || s.id === currentSchoolFilter) ? '#0B5D3B' : 'rgba(11, 93, 59, 0.18)'
                 );
                 enrolmentChart.update();
             }
             if (levyChart) {
-                levyChart.data.datasets[0].data = SCHOOLS.map(s => s.levyCollected);
-                levyChart.data.datasets[0].backgroundColor = SCHOOLS.map(s =>
+                levyChart.data.labels = chartSchools.map(s => s.name.replace(' AME ', ' ').replace(' Primary', '').replace(' School', ''));
+                levyChart.data.datasets[0].data = chartSchools.map(s => s.levyCollected);
+                levyChart.data.datasets[1].data = chartSchools.map(s => s.levyExpected);
+                levyChart.data.datasets[0].backgroundColor = chartSchools.map(s =>
                     (currentSchoolFilter === 'ALL' || s.id === currentSchoolFilter) ? '#0A2540' : 'rgba(10, 37, 64, 0.18)'
                 );
                 levyChart.update();
@@ -5171,22 +5296,23 @@ $csrfToken = ame_csrf_token();
         }
 
         function initCharts() {
+            const chartSchools = currentRole === 'system_admin' ? SCHOOLS : getScopedSchools();
             const ctx1 = document.getElementById('enrolmentChart').getContext('2d');
             enrolmentChart = new Chart(ctx1, {
                 type: 'bar',
                 data: {
-                    labels: SCHOOLS.map(s => s.name.replace(' AME ', ' ')),
+                    labels: chartSchools.map(s => s.name.replace(' AME ', ' ')),
                     datasets: [
                         {
                             label: 'Enrolled Learners (2026)',
-                            data: SCHOOLS.map(s => s.enrolment),
+                            data: chartSchools.map(s => s.enrolment),
                             backgroundColor: '#0B5D3B',
                             borderRadius: 5,
                             barPercentage: 0.65
                         },
                         {
                             label: 'Classroom Capacity (35/room)',
-                            data: SCHOOLS.map(s => s.classrooms * 35),
+                            data: chartSchools.map(s => s.classrooms * 35),
                             backgroundColor: '#CBD5E1',
                             borderRadius: 5,
                             barPercentage: 0.65
@@ -5210,17 +5336,17 @@ $csrfToken = ame_csrf_token();
             levyChart = new Chart(ctx2, {
                 type: 'bar',
                 data: {
-                    labels: SCHOOLS.map(s => s.name.replace(' AME ', ' ').replace(' Primary', '').replace(' School', '')),
+                    labels: chartSchools.map(s => s.name.replace(' AME ', ' ').replace(' Primary', '').replace(' School', '')),
                     datasets: [
                         {
                             label: 'Collected (E)',
-                            data: SCHOOLS.map(s => s.levyCollected),
+                            data: chartSchools.map(s => s.levyCollected),
                             backgroundColor: '#0A2540',
                             borderRadius: 4
                         },
                         {
                             label: 'Target (E)',
-                            data: SCHOOLS.map(s => s.levyExpected),
+                            data: chartSchools.map(s => s.levyExpected),
                             backgroundColor: '#E2E8F0',
                             borderRadius: 4
                         }
@@ -5264,25 +5390,21 @@ $csrfToken = ame_csrf_token();
 
         function renderSchoolsDirectory() {
             const tbody = document.getElementById('schools-directory-body');
-            const regionVal = document.getElementById('region-filter').value;
-            const query = document.getElementById('school-search-input').value.toLowerCase();
+            const regionVal = CURRENT_USER.isAdmin
+                ? (document.getElementById('region-filter')?.value || 'ALL')
+                : 'ALL';
+            const searchInput = document.getElementById('school-search-input');
+            const query = searchInput ? searchInput.value.toLowerCase() : '';
 
-            // Combine 8 active schools + 3 disputed schools if viewing ALL schools
-            let pool = currentSchoolFilter === 'ALL' ? [...SCHOOLS, ...DISPUTED_SCHOOLS] : getScopedSchools();
+            let pool = currentSchoolFilter === 'ALL' ? [...SCHOOLS] : getScopedSchools();
 
             pool = pool.filter(s => {
-                const matchRegion = (regionVal === 'ALL' || s.region === regionVal);
+                const matchRegion = !CURRENT_USER.isAdmin || regionVal === 'ALL' || s.region === regionVal;
                 const matchQuery = s.name.toLowerCase().includes(query) || s.inkhundla.toLowerCase().includes(query) || s.code.toLowerCase().includes(query);
                 return matchRegion && matchQuery;
             });
 
-            tbody.innerHTML = pool.map(s => {
-                const isDisputed = s.status === 'Disputed';
-                const statusBadge = isDisputed
-                    ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200"><i class="fa-solid fa-triangle-exclamation text-[9px]"></i> Disputed Land</span>`
-                    : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-ame-green border border-emerald-200"><i class="fa-solid fa-circle-check text-[9px]"></i> Active</span>`;
-
-                return `
+            tbody.innerHTML = pool.map(s => `
                     <tr class="hover:bg-slate-50 transition">
                         <td class="py-3.5 px-4">
                             <div class="font-bold text-ame-navy">${s.name}</div>
@@ -5292,12 +5414,12 @@ $csrfToken = ame_csrf_token();
                             <div class="font-medium text-slate-800">${s.region}</div>
                             <div class="text-[11px] text-slate-400">${s.inkhundla}</div>
                         </td>
-                        <td class="py-3.5 px-4 text-right font-bold tabular-nums">${isDisputed ? '—' : s.enrolment.toLocaleString()}</td>
-                        <td class="py-3.5 px-4 text-right tabular-nums">${isDisputed ? '—' : s.teachers}</td>
-                        <td class="py-3.5 px-4 text-right tabular-nums">${isDisputed ? '—' : s.classrooms}</td>
+                        <td class="py-3.5 px-4 text-right font-bold tabular-nums">${s.enrolment.toLocaleString()}</td>
+                        <td class="py-3.5 px-4 text-right tabular-nums">${s.teachers}</td>
+                        <td class="py-3.5 px-4 text-right tabular-nums">${s.classrooms}</td>
                         <td class="py-3.5 px-4 text-center font-mono">${s.ratio}</td>
                         <td class="py-3.5 px-4">
-                            ${statusBadge}
+                            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-ame-green border border-emerald-200"><i class="fa-solid fa-circle-check text-[9px]"></i> Active</span>
                             <div class="text-[10px] text-slate-400 mt-0.5">${s.landStatus}</div>
                         </td>
                         <td class="py-3.5 px-4 text-right">
@@ -5306,8 +5428,7 @@ $csrfToken = ame_csrf_token();
                             </button>
                         </td>
                     </tr>
-                `;
-            }).join('');
+                `).join('');
         }
 
         function getStudentGradeInfo(student) {
@@ -5345,6 +5466,23 @@ $csrfToken = ame_csrf_token();
             return observedLevels.length === 1 ? observedLevels[0] : 'ALL';
         }
 
+        function updateStudentResultsVisibility() {
+            const gradeFilter = document.getElementById('student-grade-filter');
+            const selectedGrade = gradeFilter?.value ?? '';
+            const isPrincipal = CURRENT_USER.roleCode === 'PRINCIPAL';
+            const hasViewSelection = !isPrincipal || selectedGrade !== '';
+            const results = document.getElementById('student-results');
+            const prompt = document.getElementById('student-filter-prompt');
+            if (results) results.classList.toggle('hidden', !hasViewSelection);
+            if (prompt) prompt.classList.toggle('hidden', hasViewSelection);
+            if (isPrincipal) {
+                const showSchoolSummary = hasViewSelection && selectedGrade === 'ALL';
+                document.getElementById('student-enrolment-summary')?.classList.toggle('hidden', !showSchoolSummary);
+                document.getElementById('student-data-quality-card')?.classList.toggle('hidden', !showSchoolSummary);
+            }
+            return hasViewSelection;
+        }
+
         function handleStudentLevelChange() {
             updateStudentGradeFilter();
             renderStudentsTable();
@@ -5359,11 +5497,21 @@ $csrfToken = ame_csrf_token();
             const tbody = document.getElementById('students-table-body');
             if (!tbody) return;
             if (resetPagination) STUDENT_LIST_VISIBLE_COUNT = STUDENT_LIST_PAGE_SIZE;
+            const canDisplayStudents = updateStudentResultsVisibility();
+            const gradeFilterElement = document.getElementById('student-grade-filter');
+            const gradeFilter = gradeFilterElement?.value ?? 'ALL';
+            if (!canDisplayStudents) {
+                tbody.innerHTML = `<tr><td colspan="${CURRENT_USER.roleCode === 'PRINCIPAL' ? 7 : 6}" class="px-4 py-5 text-slate-500">Choose a form/class or select View all to display learner records.</td></tr>`;
+                const paginationSummary = document.getElementById('student-list-pagination-summary');
+                const showMoreButton = document.getElementById('student-list-show-more');
+                if (paginationSummary) paginationSummary.textContent = '';
+                if (showMoreButton) showMoreButton.classList.add('hidden');
+                return;
+            }
             const selectedSchoolLevel = getSelectedStudentSchoolLevel();
             const levelFilter = selectedSchoolLevel === 'ALL'
                 ? (document.getElementById('student-level-filter')?.value || 'ALL')
                 : selectedSchoolLevel;
-            const gradeFilter = document.getElementById('student-grade-filter')?.value || 'ALL';
             const query = document.getElementById('student-search-input')?.value.trim().toLocaleLowerCase() || '';
             const normalize = value => String(value || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
             const groups = new Map();
@@ -5382,7 +5530,7 @@ $csrfToken = ame_csrf_token();
                     const gradeInfo = getStudentGradeInfo(student);
                     const matchSchool = currentSchoolFilter === 'ALL' || student.schoolId === currentSchoolFilter;
                     const matchLevel = levelFilter === 'ALL' || gradeInfo.level === levelFilter;
-                    const matchGrade = gradeFilter === 'ALL' || gradeInfo.filterKey === gradeFilter;
+                    const matchGrade = gradeFilter === 'ALL' || normalize(student.grade) === normalize(gradeFilter);
                     const searchText = `${student.name} ${student.id} ${student.grade}`.toLocaleLowerCase();
                     return matchSchool && matchLevel && matchGrade && searchText.includes(query);
                 });
@@ -5482,31 +5630,37 @@ $csrfToken = ame_csrf_token();
         function updateStudentGradeFilter() {
             const filter = document.getElementById('student-grade-filter');
             if (!filter) return;
-            const selected = filter.value || 'ALL';
+            const isPrincipal = CURRENT_USER.roleCode === 'PRINCIPAL';
+            const selected = filter.value;
             const schoolLevel = getSelectedStudentSchoolLevel();
             const levelFilter = document.getElementById('student-level-filter');
             const selectedLevel = schoolLevel === 'ALL' ? (levelFilter?.value || 'ALL') : schoolLevel;
             const levels = selectedLevel === 'ALL' ? ['Primary', 'High'] : [selectedLevel];
-            const grades = [];
-            if (levels.includes('Primary')) {
-                grades.push(...Array.from({ length: 7 }, (_, index) => ({ value: `Primary:${index + 1}`, label: `Grade ${index + 1}` })));
-            }
-            if (levels.includes('High')) {
-                grades.push(...Array.from({ length: 5 }, (_, index) => ({ value: `High:${index + 1}`, label: `Form ${index + 1}` })));
-            }
-            const hasOtherGrades = STUDENTS_DATA.some(student => {
+            const classes = new Map();
+            STUDENTS_DATA.forEach(student => {
                 const info = getStudentGradeInfo(student);
-                return info.filterKey === 'OTHER' && (selectedLevel === 'ALL' || info.level === selectedLevel);
+                const className = String(student.grade || '').trim();
+                if (!className || !levels.includes(info.level)) return;
+                const key = className.replace(/\s+/g, ' ').toLocaleLowerCase();
+                if (!classes.has(key)) classes.set(key, className);
             });
-            if (hasOtherGrades) grades.push({ value: 'OTHER', label: 'Other / unclassified' });
+            const grades = [...classes.values()].sort((left, right) => {
+                const leftInfo = getStudentGradeInfo({ grade: left, school: CURRENT_USER.schoolName });
+                const rightInfo = getStudentGradeInfo({ grade: right, school: CURRENT_USER.schoolName });
+                return (leftInfo.level === rightInfo.level ? 0 : (leftInfo.level === 'Primary' ? -1 : 1))
+                    || leftInfo.gradeNumber - rightInfo.gradeNumber
+                    || STUDENT_NAME_COLLATOR.compare(leftInfo.section, rightInfo.section)
+                    || STUDENT_NAME_COLLATOR.compare(left, right);
+            });
             const levelDescription = selectedLevel === 'Primary' ? 'grades' : (selectedLevel === 'High' ? 'forms' : 'grades / forms');
-            const gradeFilter = document.getElementById('student-grade-filter');
-            if (gradeFilter) {
-                gradeFilter.setAttribute('aria-label', selectedLevel === 'Primary' ? 'Filter by grade' : (selectedLevel === 'High' ? 'Filter by form' : 'Filter by grade or form'));
-            }
+            filter.setAttribute('aria-label', selectedLevel === 'Primary' ? 'Filter by grade or class' : (selectedLevel === 'High' ? 'Filter by form or class' : 'Filter by grade, form or class'));
             if (levelFilter) levelFilter.classList.toggle('hidden', schoolLevel !== 'ALL');
-            filter.innerHTML = `<option value="ALL">All ${levelDescription}</option>` + grades.map(grade => `<option value="${grade.value}">${grade.label}</option>`).join('');
-            filter.value = grades.some(grade => grade.value === selected) ? selected : 'ALL';
+            const placeholder = isPrincipal ? '<option value="">Choose a form / class</option>' : '';
+            const allLabel = isPrincipal ? 'View all forms / classes' : `All ${levelDescription}`;
+            filter.innerHTML = `${placeholder}<option value="ALL">${allLabel}</option>`
+                + grades.map(grade => `<option value="${escapeHTML(grade)}">${escapeHTML(grade)}</option>`).join('');
+            const selectionExists = selected === 'ALL' || (isPrincipal && selected === '') || grades.includes(selected);
+            filter.value = selectionExists ? selected : (isPrincipal ? '' : 'ALL');
         }
 
         function renderStudentDataQuality(data = {}) {
@@ -5553,13 +5707,22 @@ $csrfToken = ame_csrf_token();
 
         async function loadStudentsData() {
             const studentSchool = document.getElementById('student-school-filter');
+            const yearFilter = document.getElementById('enrolment-year-filter');
+            const year = yearFilter?.value || CURRENT_ACADEMIC_YEAR;
             const params = new URLSearchParams({
-                year: document.getElementById('enrolment-year-filter').value,
+                year,
                 term: document.getElementById('enrolment-term-filter').value,
                 school: CURRENT_USER.isAdmin && studentSchool ? studentSchool.value : (CURRENT_USER.isAdmin ? getReportSchoolCode() : CURRENT_USER.schoolCode)
             });
             const tbody = document.getElementById('students-table-body');
             if (!tbody) return;
+            updateStudentResultsVisibility();
+            const filterStatus = document.getElementById('student-filter-status');
+            if (filterStatus) filterStatus.textContent = '';
+            document.getElementById('student-enrolment-counts').innerHTML = '';
+            document.getElementById('student-data-quality-summary').innerHTML = '';
+            document.getElementById('student-data-quality-details').innerHTML = '';
+            document.getElementById('student-data-quality-status').textContent = 'Checking records…';
             tbody.innerHTML = `<tr><td colspan="${CURRENT_USER.roleCode === 'PRINCIPAL' ? 7 : 6}" class="px-4 py-5 text-slate-500">Loading recorded enrolments…</td></tr>`;
             try {
                 const response = await fetch(appUrl(`api/students.php?${params}`));
@@ -5597,6 +5760,7 @@ $csrfToken = ame_csrf_token();
             } catch (error) {
                 STUDENTS_DATA = [];
                 updateStudentGradeFilter();
+                if (filterStatus) filterStatus.textContent = error instanceof Error ? error.message : 'Learner records could not be loaded.';
                 const qualityStatus = document.getElementById('student-data-quality-status');
                 if (qualityStatus) qualityStatus.textContent = `Quality scan unavailable: ${error.message}`;
                 document.getElementById('student-enrolment-counts').textContent = error.message;
@@ -6060,7 +6224,7 @@ $csrfToken = ame_csrf_token();
             const status = document.getElementById('bulk-student-status');
             const data = new FormData();
             data.append('action', 'bulk_import');
-            data.append('year', document.getElementById('enrolment-year-filter')?.value || '2026');
+            data.append('year', document.getElementById('enrolment-year-filter')?.value || CURRENT_ACADEMIC_YEAR);
             data.append('term', document.getElementById('enrolment-term-filter')?.value && document.getElementById('enrolment-term-filter').value !== '0' ? document.getElementById('enrolment-term-filter').value : '1');
             data.append('students_json', JSON.stringify(pendingBulkStudents));
             if (CURRENT_USER.isAdmin) {
@@ -6229,15 +6393,6 @@ $csrfToken = ame_csrf_token();
             return { overdue: false, months, days };
         }
 
-        function formatStaffCountdown(countdown) {
-            if (countdown.overdue) return `Past due by ${countdown.days} day${countdown.days === 1 ? '' : 's'}`;
-            if (countdown.dueToday) return 'Due today';
-            const remaining = [];
-            if (countdown.months) remaining.push(`${countdown.months} month${countdown.months === 1 ? '' : 's'}`);
-            if (countdown.days) remaining.push(`${countdown.days} day${countdown.days === 1 ? '' : 's'}`);
-            return `${remaining.join(', ')} left`;
-        }
-
         function renderStaffContractAlerts() {
             const container = document.getElementById('staff-contract-alerts');
             if (!container) return;
@@ -6272,21 +6427,12 @@ $csrfToken = ame_csrf_token();
                 missingDates += 1;
             });
 
-            reminders.sort((a, b) => a.date.localeCompare(b.date) || `${a.staff.lastName} ${a.staff.firstName}`.localeCompare(`${b.staff.lastName} ${b.staff.firstName}`));
-            const missingNotice = missingDates
-                ? `<div class="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2.5 text-xs text-sky-900">${missingDates} active teacher record${missingDates === 1 ? ' needs' : 's need'} a contract type and valid end or retirement date. Set it in the Staff Directory.</div>`
-                : '';
-            const reminderList = reminders.length
-                ? reminders.map(item => {
-                    const urgent = item.countdown.overdue || item.countdown.dueToday || (item.countdown.months === 0 && item.countdown.days <= 30);
-                    const borderClass = urgent ? 'border-rose-200 bg-rose-50' : 'border-amber-200 bg-amber-50';
-                    const colorClass = urgent ? 'text-rose-800' : 'text-amber-900';
-                    const label = item.type === 'Temporary contract' ? 'Contract ends' : 'Retirement date';
-                    const dateLabel = new Date(`${item.date}T00:00:00`).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-                    return `<article class="rounded-lg border ${borderClass} px-3 py-2.5"><div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1"><div class="text-xs font-bold ${colorClass}">${escapeHTML(item.staff.firstName)} ${escapeHTML(item.staff.lastName)} <span class="font-medium">· ${escapeHTML(item.type)}</span></div><div class="text-xs font-bold ${colorClass}">${escapeHTML(formatStaffCountdown(item.countdown))}</div></div><div class="mt-1 text-[11px] text-slate-600">${escapeHTML(item.staff.schoolName)} · ${label}: ${escapeHTML(dateLabel)}</div></article>`;
-                }).join('')
-                : '<p class="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs text-emerald-800">No temporary contract deadlines or permanent-teacher retirements within the reminder period.</p>';
-            container.innerHTML = `${missingNotice}${reminderList}`;
+            container.innerHTML = `
+                <div class="grid gap-3 sm:grid-cols-2">
+                    <div class="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3"><div class="text-xl font-bold text-amber-900">${reminders.length}</div><div class="text-xs text-amber-800">Contract or retirement reminders</div></div>
+                    <div class="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3"><div class="text-xl font-bold text-slate-800">${missingDates}</div><div class="text-xs text-slate-600">Teacher records needing date details</div></div>
+                </div>
+                `;
         }
 
         function renderStaffTable() {
@@ -6777,6 +6923,9 @@ $csrfToken = ame_csrf_token();
                     : (daysToExpiry < 0 ? 'border-rose-200 bg-rose-50 text-rose-700' : (daysToExpiry <= 30 ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-slate-200 bg-slate-50 text-slate-600'));
                 const canVerify = currentRole === 'system_admin' || currentRole === 'principal' || (currentRole === 'bursar' && doc.restrictedFinance);
                 const tags = String(doc.tags || '').split(',').map(tag => tag.trim()).filter(Boolean);
+                const uploadedBy = doc.category === 'Teacher Records' && doc.uploaded_by_name
+                    ? `Uploaded by ${escapeHTML(doc.uploaded_by_name)} · `
+                    : '';
                 const fileType = doc.media_type === 'application/pdf'
                     ? 'PDF'
                     : (doc.media_type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
@@ -6804,7 +6953,7 @@ $csrfToken = ame_csrf_token();
                             ${tags.map(tag => `<span class="rounded-full bg-sky-50 px-2 py-1 text-[10px] font-medium text-sky-800">${escapeHTML(tag)}</span>`).join('')}
                         </div>
                         <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
-                            <span class="text-[10px] text-slate-500">${doc.verified_by_name ? `Verified by ${escapeHTML(doc.verified_by_name)} on ${escapeHTML(String(doc.verified_at || '').slice(0, 10))} · ` : ''}Added ${escapeHTML(String(doc.created_at || '').slice(0, 10))}</span>
+                            <span class="text-[10px] text-slate-500">${uploadedBy}${doc.verified_by_name ? `Verified by ${escapeHTML(doc.verified_by_name)} on ${escapeHTML(String(doc.verified_at || '').slice(0, 10))} · ` : ''}Added ${escapeHTML(String(doc.created_at || '').slice(0, 10))}</span>
                             <div class="flex gap-2">
                                 ${canVerify ? `<button type="button" onclick="setDocumentVerification(${Number(doc.id)}, '${doc.verification_status === 'verified' ? 'unverified' : 'verified'}')" class="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50">${doc.verification_status === 'verified' ? 'Revoke verification' : 'Mark verified'}</button>` : ''}
                                 <a href="${appUrl('api/document-download.php?id=' + encodeURIComponent(doc.id))}" class="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-ame-green hover:bg-slate-50"><i class="fa-solid fa-download mr-1"></i> Download</a>
@@ -6824,6 +6973,7 @@ $csrfToken = ame_csrf_token();
                     filename: document.original_filename,
                     title: document.title || '',
                     tags: document.tags || '',
+                    uploaded_by_name: document.uploaded_by_name || '',
                     school_name: document.school_name,
                     category: document.category,
                     expires_on: document.expires_on,
@@ -6862,7 +7012,7 @@ $csrfToken = ame_csrf_token();
 
         // 7. MODALS & INTERACTIVE ACTIONS
         function openSchoolModal(schoolId) {
-            const school = [...SCHOOLS, ...DISPUTED_SCHOOLS].find(s => s.id === schoolId);
+            const school = SCHOOLS.find(s => s.id === schoolId);
             if (!school) return;
 
             document.getElementById('modal-school-name').textContent = school.name;
@@ -7564,7 +7714,23 @@ $csrfToken = ame_csrf_token();
                 return;
             }
 
-            mapInstance = L.map('eswatini-map').setView([-26.5225, 31.4659], 8);
+            const mapSchools = CURRENT_USER.isAdmin ? SCHOOLS : getScopedSchools();
+            const additionalLocations = CURRENT_USER.isAdmin
+                ? ADDITIONAL_MAP_LOCATIONS
+                : ADDITIONAL_MAP_LOCATIONS.filter(location => location.code === CURRENT_USER.schoolCode);
+            const ownSchool = mapSchools.find(school => school.code === CURRENT_USER.schoolCode)
+                || additionalLocations.find(location => location.code === CURRENT_USER.schoolCode);
+            const hasOwnCoordinates = ownSchool
+                && ownSchool.lat !== null
+                && ownSchool.lng !== null
+                && ownSchool.lat !== undefined
+                && ownSchool.lng !== undefined
+                && Number.isFinite(Number(ownSchool.lat))
+                && Number.isFinite(Number(ownSchool.lng));
+            const initialCenter = !CURRENT_USER.isAdmin && hasOwnCoordinates
+                ? [Number(ownSchool.lat), Number(ownSchool.lng)]
+                : [-26.5225, 31.4659];
+            mapInstance = L.map('eswatini-map').setView(initialCenter, !CURRENT_USER.isAdmin && hasOwnCoordinates ? 13 : 8);
 
             mapBaseLayers.street = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
                 attribution: '&copy; OpenStreetMap | AME-SMS Geospatial Registry'
@@ -7579,25 +7745,17 @@ $csrfToken = ame_csrf_token();
             setMapBaseLayer('street');
 
             // Plot Active Schools
-            SCHOOLS.forEach(s => {
+            mapSchools.forEach(s => {
+                if (s.lat === null || s.lng === null || s.lat === undefined || s.lng === undefined
+                    || !Number.isFinite(Number(s.lat)) || !Number.isFinite(Number(s.lng))) return;
                 const isHigh = s.level === 'High';
-                const color = isHigh ? '#0A2540' : '#0B5D3B';
-                const icon = L.divIcon({
-                    className: 'custom-pin',
-                    html: `<div style="background:${color}; width:16px; height:16px; border-radius:50%; border:3px solid #C59B27; box-shadow:0 2px 6px rgba(0,0,0,0.35);"></div>`,
-                    iconSize: [16, 16],
-                    iconAnchor: [8, 8]
-                });
-                const marker = L.marker([s.lat, s.lng], { icon }).addTo(mapInstance);
-                marker.bindPopup(`<strong>${s.name}</strong><br>${s.region} • ${s.enrolment} Learners`);
-                marker.on('click', () => populateMapTelemetry(s));
-                marker.schoolCode = s.code;
-
-                if (isHigh) mapMarkers.high.push(marker);
-                else mapMarkers.primary.push(marker);
+                const isOwnSchool = !CURRENT_USER.isAdmin && s.code === CURRENT_USER.schoolCode;
+                addSchoolMapMarker(s, isOwnSchool);
             });
 
-            ADDITIONAL_MAP_LOCATIONS.forEach(location => {
+            additionalLocations.forEach(location => {
+                if (location.lat === null || location.lng === null || location.lat === undefined || location.lng === undefined
+                    || !Number.isFinite(Number(location.lat)) || !Number.isFinite(Number(location.lng))) return;
                 const icon = L.divIcon({
                     className: 'custom-pin',
                     html: '<div style="background:#0A2540; width:16px; height:16px; border-radius:50%; border:3px solid #C59B27; box-shadow:0 2px 6px rgba(0,0,0,0.35);"></div>',
@@ -7610,28 +7768,15 @@ $csrfToken = ame_csrf_token();
                 mapMarkers.high.push(marker);
             });
 
-            // Plot Disputed Sites
-            DISPUTED_SCHOOLS.forEach(s => {
-                const icon = L.divIcon({
-                    className: 'custom-pin',
-                    html: `<div style="background:#DC2626; width:15px; height:15px; border-radius:50%; border:2px solid #FFFFFF; box-shadow:0 2px 6px rgba(0,0,0,0.35);"></div>`,
-                    iconSize: [15, 15],
-                    iconAnchor: [7, 7]
-                });
-                const marker = L.marker([s.lat, s.lng], { icon }).addTo(mapInstance);
-                marker.bindPopup(`<strong style="color:#DC2626;">${s.name}</strong><br>Disputed Land Site`);
-                marker.on('click', () => populateMapTelemetry(s));
-                marker.schoolCode = s.code;
-                mapMarkers.disputed.push(marker);
-            });
-
             mapInstance.on('click', event => {
-                if (currentRole !== 'system_admin') return;
+                if (currentRole !== 'system_admin' && currentRole !== 'principal') return;
                 const latitude = event.latlng.lat.toFixed(7);
                 const longitude = event.latlng.lng.toFixed(7);
                 document.getElementById('location-latitude').value = latitude;
                 document.getElementById('location-longitude').value = longitude;
-                document.getElementById('location-editor-status').textContent = 'Map position selected. Save to apply it to the selected school.';
+                document.getElementById('location-editor-status').textContent = currentRole === 'principal'
+                    ? 'Map position selected. Submit it for administrator verification.'
+                    : 'Map position selected. Save to apply it to the selected school.';
                 const serviceForm = document.getElementById('school-service-form');
                 if (serviceForm) {
                     serviceForm.elements.latitude.value = latitude;
@@ -7639,16 +7784,48 @@ $csrfToken = ame_csrf_token();
                     document.getElementById('school-service-status').textContent = 'Map coordinates filled. Add verified service details before saving.';
                 }
             });
+            if (!CURRENT_USER.isAdmin) {
+                const ownMarker = mapMarkers.primary.concat(mapMarkers.high).find(marker => marker.schoolCode === CURRENT_USER.schoolCode);
+                if (ownMarker && ownSchool) {
+                    populateMapTelemetry(ownSchool);
+                    ownMarker.openPopup();
+                } else {
+                    document.getElementById('map-telemetry-panel').innerHTML = `
+                        <div class="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 space-y-2">
+                            <strong class="block">Your school pin needs coordinates</strong>
+                            <span class="block">Use the fields above or click the map to add your school's location. The map will focus on it after submission.</span>
+                        </div>`;
+                }
+            }
             loadSchoolServices();
+        }
+
+        function addSchoolMapMarker(school, isOwnSchool) {
+            const isHigh = school.level === 'High';
+            const color = isHigh ? '#0A2540' : '#0B5D3B';
+            const icon = L.divIcon({
+                className: 'custom-pin',
+                html: isOwnSchool
+                    ? `<div style="display:flex;align-items:center;gap:6px;white-space:nowrap;"><span style="display:flex;align-items:center;justify-content:center;background:${color};width:32px;height:32px;border-radius:50%;border:3px solid #C59B27;box-shadow:0 2px 8px rgba(0,0,0,0.45);color:#fff;font-size:14px;"><i class="fa-solid fa-school"></i></span><span style="background:#fff;border:1px solid #0B5D3B;border-radius:5px;padding:3px 6px;color:#0A2540;font-size:11px;font-weight:700;box-shadow:0 2px 5px rgba(0,0,0,0.2);">${escapeHTML(school.name)}</span></div>`
+                    : `<div style="background:${color}; width:16px; height:16px; border-radius:50%; border:3px solid #C59B27; box-shadow:0 2px 6px rgba(0,0,0,0.35);"></div>`,
+                iconSize: isOwnSchool ? [230, 36] : [16, 16],
+                iconAnchor: isOwnSchool ? [16, 18] : [8, 8]
+            });
+            const marker = L.marker([school.lat, school.lng], { icon }).addTo(mapInstance);
+            marker.bindPopup(`<strong>${escapeHTML(school.name)}</strong><br>${escapeHTML(school.region)} • ${Number(school.enrolment) || 0} Learners`);
+            marker.on('click', () => populateMapTelemetry(school));
+            marker.schoolCode = school.code;
+            (isHigh ? mapMarkers.high : mapMarkers.primary).push(marker);
+            return marker;
         }
 
         function updateLocationEditorVisibility() {
             const editor = document.getElementById('location-editor');
-            if (editor) editor.classList.toggle('hidden', currentRole !== 'system_admin');
+            if (editor) editor.classList.toggle('hidden', currentRole !== 'system_admin' && currentRole !== 'principal');
         }
 
         function getLocationRecord(code) {
-            return [...SCHOOLS, ...DISPUTED_SCHOOLS, ...ADDITIONAL_MAP_LOCATIONS].find(school => school.code === code);
+            return [...SCHOOLS, ...ADDITIONAL_MAP_LOCATIONS].find(school => school.code === code);
         }
 
         function loadSelectedSchoolLocation() {
@@ -7657,16 +7834,20 @@ $csrfToken = ame_csrf_token();
             if (!school) return;
             document.getElementById('location-latitude').value = school.lat;
             document.getElementById('location-longitude').value = school.lng;
-            document.getElementById('location-editor-status').textContent = 'Click the map to replace these coordinates, or edit the fields.';
+            document.getElementById('location-editor-status').textContent = school.lat !== null && school.lng !== null
+                ? 'Click the map to replace these coordinates, or edit the fields.'
+                : 'No coordinates saved yet. Click the map to choose a location, or enter coordinates above.';
         }
 
         async function saveSchoolLocation() {
-            if (currentRole !== 'system_admin') {
-                showToast('Only the System Administrator can update school locations.', 'error');
+            if (currentRole !== 'system_admin' && currentRole !== 'principal') {
+                showToast('Only principals and the System Administrator can update school locations.', 'error');
                 return;
             }
 
-            const schoolCode = document.getElementById('location-school-select').value;
+            const schoolCode = currentRole === 'principal'
+                ? CURRENT_USER.schoolCode
+                : document.getElementById('location-school-select').value;
             const latitudeValue = document.getElementById('location-latitude').value.trim();
             const longitudeValue = document.getElementById('location-longitude').value.trim();
             const latitude = Number(latitudeValue);
@@ -7677,10 +7858,15 @@ $csrfToken = ame_csrf_token();
                 return;
             }
 
-            const body = new URLSearchParams({ school_code: schoolCode, latitude: String(latitude), longitude: String(longitude), actor_role: currentRole });
-            status.textContent = 'Saving location...';
+            const body = new URLSearchParams({
+                school_code: schoolCode,
+                latitude: String(latitude),
+                longitude: String(longitude),
+                csrf_token: CSRF_TOKEN
+            });
+            status.textContent = currentRole === 'principal' ? 'Submitting coordinates for verification...' : 'Saving location...';
             try {
-                const response = await fetch('api/location.php', {
+                const response = await fetch(appUrl('api/location.php'), {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
                     body
@@ -7692,13 +7878,22 @@ $csrfToken = ame_csrf_token();
                 if (school) {
                     school.lat = result.latitude;
                     school.lng = result.longitude;
+                    school.locationVerified = result.verified;
                 }
-                mapMarkers.primary.concat(mapMarkers.high, mapMarkers.disputed)
-                    .filter(marker => marker.schoolCode === schoolCode)
-                    .forEach(marker => marker.setLatLng([result.latitude, result.longitude]));
-                status.textContent = `Saved: ${result.latitude.toFixed(7)}, ${result.longitude.toFixed(7)}`;
-                logAuditEvent('System Administrator', result.school, 'GIS / Map', 'Updated school coordinates');
-                showToast('School location saved.', 'success');
+                let schoolMarker = mapMarkers.primary.concat(mapMarkers.high)
+                    .find(marker => marker.schoolCode === schoolCode);
+                if (!schoolMarker && school && currentRole === 'principal') {
+                    schoolMarker = addSchoolMapMarker(school, true);
+                }
+                if (schoolMarker) schoolMarker.setLatLng([result.latitude, result.longitude]);
+                mapInstance.setView([result.latitude, result.longitude], 13);
+                if (schoolMarker && school) {
+                    populateMapTelemetry(school);
+                    schoolMarker.openPopup();
+                }
+                status.textContent = result.message;
+                logAuditEvent(CURRENT_USER.name, result.school, 'GIS / Map', currentRole === 'principal' ? 'Submitted school coordinates for verification' : 'Updated school coordinates');
+                showToast(result.message, 'success');
             } catch (error) {
                 status.textContent = error.message || 'Location could not be saved.';
                 showToast(status.textContent, 'error');
@@ -7731,34 +7926,37 @@ $csrfToken = ame_csrf_token();
             if (!mapInstance) return;
             const showPrimary = document.getElementById('layer-primary')?.checked !== false;
             const showHigh = document.getElementById('layer-high')?.checked !== false;
-            const showDisputed = document.getElementById('layer-disputed')?.checked !== false;
             const showClinics = document.getElementById('layer-clinics')?.checked !== false;
             const showPolice = document.getElementById('layer-police')?.checked !== false;
 
             mapMarkers.primary.forEach(m => showPrimary ? m.addTo(mapInstance) : mapInstance.removeLayer(m));
             mapMarkers.high.forEach(m => showHigh ? m.addTo(mapInstance) : mapInstance.removeLayer(m));
-            mapMarkers.disputed.forEach(m => showDisputed ? m.addTo(mapInstance) : mapInstance.removeLayer(m));
             mapMarkers.clinics.forEach(m => showClinics ? m.addTo(mapInstance) : mapInstance.removeLayer(m));
             mapMarkers.police.forEach(m => showPolice ? m.addTo(mapInstance) : mapInstance.removeLayer(m));
         }
 
         function populateMapTelemetry(s) {
-            const isDisputed = s.status === 'Disputed';
+            const locationStatus = s.locationVerified === true
+                ? '<span class="rounded bg-emerald-50 px-2 py-0.5 text-emerald-800">Verified location</span>'
+                : s.locationVerified === false
+                    ? '<span class="rounded bg-amber-50 px-2 py-0.5 text-amber-800">Awaiting verification</span>'
+                    : '<span class="rounded bg-slate-100 px-2 py-0.5 text-slate-600">Verification status unavailable</span>';
             document.getElementById('map-telemetry-panel').innerHTML = `
-                <div class="p-4 rounded-xl bg-white border ${isDisputed ? 'border-rose-200' : 'border-emerald-200'} shadow-xs space-y-2.5">
+                <div class="p-4 rounded-xl bg-white border border-emerald-200 shadow-xs space-y-2.5">
                     <div class="flex items-center justify-between">
-                        <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded ${isDisputed ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-ame-green'}">${s.code}</span>
-                        <span class="text-[11px] font-semibold text-slate-500">${s.region} Region</span>
+                        <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-emerald-50 text-ame-green">${escapeHTML(s.code)}</span>
+                        <span class="text-[11px] font-semibold text-slate-500">${escapeHTML(s.region)} Region</span>
                     </div>
-                    <h4 class="font-heading font-bold text-sm text-ame-navy">${s.name}</h4>
+                    <h4 class="font-heading font-bold text-sm text-ame-navy">${escapeHTML(s.name)}</h4>
+                    <div class="text-[10px]">${locationStatus}</div>
                     <div class="grid grid-cols-2 gap-2 text-[11px] pt-1">
-                        <div><span class="text-slate-400 block">Inkhundla</span><strong class="text-slate-800">${s.inkhundla}</strong></div>
-                        <div><span class="text-slate-400 block">Enrolment</span><strong class="text-slate-800">${isDisputed ? 'Pending' : s.enrolment + ' Learners'}</strong></div>
+                        <div><span class="text-slate-400 block">Inkhundla</span><strong class="text-slate-800">${escapeHTML(s.inkhundla)}</strong></div>
+                        <div><span class="text-slate-400 block">Enrolment</span><strong class="text-slate-800">${Number(s.enrolment) || 0} Learners</strong></div>
                         <div><span class="text-slate-400 block">Latitude</span><strong class="font-mono text-slate-700">${s.lat.toFixed(4)}° S</strong></div>
                         <div><span class="text-slate-400 block">Longitude</span><strong class="font-mono text-slate-700">${s.lng.toFixed(4)}° E</strong></div>
                     </div>
                     <div class="pt-2 border-t border-slate-100 text-[11px] text-slate-600">
-                        ${s.infraNote}
+                        ${escapeHTML(s.infraNote)}
                     </div>
                 </div>
             `;
@@ -7831,10 +8029,149 @@ $csrfToken = ame_csrf_token();
         }
 
         // 9. NAVIGATION, SEARCH & HELPERS
+        async function loadPrincipalNotes() {
+            const list = document.getElementById('principal-notes-list');
+            const loadStatus = document.getElementById('principal-notes-load-status');
+            if (!list || CURRENT_USER.roleCode !== 'PRINCIPAL') return;
+
+            list.innerHTML = '<p class="rounded-lg border border-dashed border-slate-300 px-4 py-6 text-center text-xs text-slate-500">Loading your notes…</p>';
+            if (loadStatus) loadStatus.textContent = 'Loading…';
+            try {
+                const response = await fetch(appUrl('api/principal-notes.php'), {
+                    headers: { Accept: 'application/json' }
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'Your notes could not be loaded.');
+                if (!Array.isArray(result.notes)) throw new Error('The notes response was invalid.');
+                principalNotes = result.notes;
+                renderPrincipalNotes();
+                if (loadStatus) loadStatus.textContent = `${principalNotes.length} saved`;
+            } catch (error) {
+                const message = error instanceof Error ? error.message : 'Your notes could not be loaded.';
+                list.innerHTML = `<p class="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800">${escapeHTML(message)}</p>`;
+                if (loadStatus) loadStatus.textContent = 'Load failed';
+            }
+        }
+
+        function renderPrincipalNotes() {
+            const list = document.getElementById('principal-notes-list');
+            if (!list) return;
+            if (!principalNotes.length) {
+                list.innerHTML = '<p class="rounded-lg border border-dashed border-slate-300 px-4 py-6 text-center text-xs text-slate-500">No notes yet. Use the form to write your first note.</p>';
+                return;
+            }
+
+            list.innerHTML = principalNotes.map(note => {
+                const noteId = Number(note.id);
+                const title = String(note.title || '').trim() || 'Untitled note';
+                return `
+                    <article class="rounded-lg border border-slate-200 bg-slate-50/70 p-4">
+                        <div class="flex flex-wrap items-start justify-between gap-3">
+                            <div class="min-w-0 flex-1">
+                                <h4 class="font-heading text-sm font-bold text-ame-navy">${escapeHTML(title)}</h4>
+                                <p class="mt-1 text-[10px] text-slate-500">Updated ${escapeHTML(note.updated_at || note.created_at || '')}</p>
+                            </div>
+                            <div class="flex shrink-0 gap-2">
+                                <button type="button" onclick="editPrincipalNote(${noteId})" class="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100">Edit</button>
+                                <button type="button" onclick="deletePrincipalNote(${noteId})" class="rounded-md border border-rose-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-50">Delete</button>
+                            </div>
+                        </div>
+                        <p class="mt-3 whitespace-pre-wrap break-words text-xs leading-5 text-slate-700">${escapeHTML(note.content)}</p>
+                    </article>`;
+            }).join('');
+        }
+
+        function editPrincipalNote(noteId) {
+            const note = principalNotes.find(item => Number(item.id) === Number(noteId));
+            if (!note) {
+                showToast('That note is no longer available.', 'error');
+                return;
+            }
+            editingPrincipalNoteId = Number(note.id);
+            document.getElementById('principal-note-title').value = note.title || '';
+            document.getElementById('principal-note-content').value = note.content || '';
+            document.getElementById('principal-note-form-heading').textContent = 'Edit note';
+            document.getElementById('principal-note-save-button').textContent = 'Update note';
+            document.getElementById('principal-note-cancel-button').classList.remove('hidden');
+            document.getElementById('principal-note-status').textContent = 'Editing your saved note.';
+        }
+
+        function cancelPrincipalNoteEdit() {
+            document.getElementById('principal-note-form').reset();
+            editingPrincipalNoteId = null;
+            document.getElementById('principal-note-form-heading').textContent = 'Write a note';
+            document.getElementById('principal-note-save-button').textContent = 'Save note';
+            document.getElementById('principal-note-cancel-button').classList.add('hidden');
+            document.getElementById('principal-note-status').textContent = '';
+        }
+
+        async function savePrincipalNote(event) {
+            event.preventDefault();
+            const title = document.getElementById('principal-note-title').value.trim();
+            const content = document.getElementById('principal-note-content').value.trim();
+            const status = document.getElementById('principal-note-status');
+            const saveButton = document.getElementById('principal-note-save-button');
+            if (!content) {
+                status.textContent = 'Write some note text before saving.';
+                return;
+            }
+
+            const data = new FormData();
+            data.append('action', 'save');
+            data.append('note_id', String(editingPrincipalNoteId || 0));
+            data.append('title', title);
+            data.append('content', content);
+            saveButton.disabled = true;
+            status.textContent = editingPrincipalNoteId ? 'Updating note…' : 'Saving note…';
+            try {
+                const response = await fetch(appUrl('api/principal-notes.php'), {
+                    method: 'POST',
+                    headers: { 'X-CSRF-Token': CSRF_TOKEN },
+                    body: data
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'The note could not be saved.');
+                cancelPrincipalNoteEdit();
+                status.textContent = result.message;
+                await loadPrincipalNotes();
+                showToast(result.message, 'success');
+            } catch (error) {
+                status.textContent = error instanceof Error ? error.message : 'The note could not be saved.';
+                showToast(status.textContent, 'error');
+            } finally {
+                saveButton.disabled = false;
+            }
+        }
+
+        async function deletePrincipalNote(noteId) {
+            if (!window.confirm('Delete this note? This cannot be undone.')) return;
+            const status = document.getElementById('principal-note-status');
+            const data = new FormData();
+            data.append('action', 'delete');
+            data.append('note_id', String(noteId));
+            status.textContent = 'Deleting note…';
+            try {
+                const response = await fetch(appUrl('api/principal-notes.php'), {
+                    method: 'POST',
+                    headers: { 'X-CSRF-Token': CSRF_TOKEN },
+                    body: data
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'The note could not be deleted.');
+                if (editingPrincipalNoteId === Number(noteId)) cancelPrincipalNoteEdit();
+                status.textContent = result.message;
+                await loadPrincipalNotes();
+                showToast(result.message, 'success');
+            } catch (error) {
+                status.textContent = error instanceof Error ? error.message : 'The note could not be deleted.';
+                showToast(status.textContent, 'error');
+            }
+        }
+
         function switchTab(tabId) {
             const roleTabs = {
                 system_admin: ['dashboard', 'gis', 'schools', 'students', 'staff', 'finance', 'meetings', 'infrastructure', 'school-issues', 'discipline', 'timetable', 'reports', 'documents', 'audit', 'users'],
-                principal: ['dashboard', 'gis', 'schools', 'students', 'staff', 'finance', 'meetings', 'infrastructure', 'school-issues', 'discipline', 'timetable', 'reports', 'documents', 'audit', 'users'],
+                principal: ['dashboard', 'gis', 'schools', 'students', 'staff', 'finance', 'meetings', 'infrastructure', 'school-issues', 'discipline', 'timetable', 'reports', 'documents', 'audit', 'users', 'notes'],
                 bursar: ['dashboard', 'finance', 'reports', 'documents', 'school-issues'],
                 secretary: ['dashboard', 'schools', 'students', 'meetings', 'staff', 'reports', 'documents', 'school-issues'],
                 teacher: ['dashboard', 'my-class', 'class-list', 'attendance', 'discipline', 'timetable', 'meetings', 'documents', 'school-issues']
@@ -7871,8 +8208,9 @@ $csrfToken = ame_csrf_token();
                 timetable: CURRENT_USER.roleCode === 'TEACHER' ? 'My timetable' : 'Teacher timetable',
                 reports: 'Reports & Analytics',
                 documents: 'Document Repository',
-                audit: 'Audit & Activity Logs'
-                ,users: 'Manage users'
+                audit: 'Audit & Activity Logs',
+                notes: 'My Notes',
+                users: 'Manage users'
             };
             document.getElementById('breadcrumb-current').textContent = titles[tabId] || 'Dashboard';
 
@@ -7916,6 +8254,9 @@ $csrfToken = ame_csrf_token();
             }
             if (tabId === 'audit') {
                 loadAuditEvents();
+            }
+            if (tabId === 'notes') {
+                loadPrincipalNotes();
             }
             if (tabId === 'finance') {
                 renderFinanceLedger();
@@ -10203,7 +10544,8 @@ $csrfToken = ame_csrf_token();
 
         async function loadEarlyWarnings() {
             const body = document.getElementById('early-warning-body');
-            if (!body) return;
+            const summaryContainer = document.getElementById('early-warning-summary');
+            if (!summaryContainer) return;
             try {
                 const year = document.getElementById('early-warning-year')?.value || new Date().getFullYear();
                 const term = document.getElementById('early-warning-term')?.value || '1';
@@ -10222,27 +10564,40 @@ $csrfToken = ame_csrf_token();
                 const staffOptions = Array.isArray(result.staff_options) ? result.staff_options : [];
                 const followUpReminders = Array.isArray(result.follow_up_reminders) ? result.follow_up_reminders : [];
                 const followUpContainer = document.getElementById('early-warning-followups');
+                const compactOverview = ['SYSTEM_ADMIN', 'PRINCIPAL'].includes(CURRENT_USER.roleCode);
                 if (followUpContainer) {
-                    followUpContainer.innerHTML = followUpReminders.length ? followUpReminders.map(reminder => {
-                        const caseId = Number(reminder.id);
-                        const overdue = reminder.follow_up_status === 'overdue';
-                        return `<details class="rounded-md border ${overdue ? 'border-rose-200 bg-rose-50/60' : 'border-amber-200 bg-amber-50/60'} p-3">
-                            <summary class="flex cursor-pointer flex-wrap items-center justify-between gap-2 text-xs">
-                                <span class="font-semibold text-slate-800">${escapeHTML(reminder.student_name)}${reminder.student_number ? ` · ${escapeHTML(reminder.student_number)}` : ''} — ${escapeHTML(reminder.class_name)}${reminder.subject ? ` · ${escapeHTML(reminder.subject)}` : ''}</span>
-                                <span class="font-bold ${overdue ? 'text-rose-700' : 'text-amber-700'}">${overdue ? 'Overdue' : 'Due soon'} · ${escapeHTML(reminder.follow_up_date)}</span>
-                            </summary>
-                            <div class="mt-2 text-[11px] text-slate-600">${CURRENT_USER.isAdmin ? `${escapeHTML(reminder.school_name)} · ` : ''}${escapeHTML(reminder.intervention_type.replace('_', ' '))} · Owner: ${escapeHTML(reminder.owner_name.trim() || 'Unassigned')} · Case ${caseId}</div>
-                            <div class="mt-2 grid gap-2 sm:grid-cols-2">
-                                <label class="text-[11px] font-semibold text-slate-600">Case status<select id="follow-up-status-${caseId}" class="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs">${['open', 'in_progress', 'resolved'].map(status => `<option value="${status}" ${reminder.status === status ? 'selected' : ''}>${status.replace('_', ' ')}</option>`).join('')}</select></label>
-                                <label class="text-[11px] font-semibold text-slate-600">Outcome<select id="follow-up-outcome-${caseId}" class="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs">${[['pending', 'Pending follow-up'], ['improved', 'Improved'], ['no_change', 'No change'], ['declined', 'Support declined'], ['referred', 'Referred']].map(([value, label]) => `<option value="${value}" ${reminder.outcome === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
-                                <label class="text-[11px] font-semibold text-slate-600 sm:col-span-2">Review note<textarea id="follow-up-review-note-${caseId}" maxlength="1000" rows="2" placeholder="Record relevant changes since the case opened; avoid confidential details." class="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"></textarea></label>
-                                <button type="button" onclick="recordLearnerSupportReview(${caseId}, 'follow-up')" class="rounded border border-emerald-300 bg-emerald-50 px-2 py-1.5 text-xs font-semibold text-emerald-800 sm:col-span-2">Record review</button>
-                            </div>
-                        </details>`;
-                    }).join('') + (Number(summary.follow_up_overdue || 0) + Number(summary.follow_up_due_soon || 0) > followUpReminders.length ? '<p class="text-[11px] text-slate-500">Showing the first 100 follow-ups; counts above include all matching cases.</p>' : '')
-                        : '<p class="text-xs text-slate-500">No overdue cases or follow-ups due in the next 7 days.</p>';
+                    if (compactOverview) {
+                        const overdueCount = Number(summary.follow_up_overdue || 0);
+                        const dueSoonCount = Number(summary.follow_up_due_soon || 0);
+                        followUpContainer.innerHTML = overdueCount || dueSoonCount
+                            ? `<p class="text-xs text-slate-600">${overdueCount} overdue · ${dueSoonCount} due in 7 days. Open Action Reminders for follow-up tasks.</p>`
+                            : '<p class="text-xs text-slate-500">No follow-ups due in the next 7 days.</p>';
+                    } else {
+                        followUpContainer.innerHTML = followUpReminders.length ? followUpReminders.map(reminder => {
+                            const caseId = Number(reminder.id);
+                            const overdue = reminder.follow_up_status === 'overdue';
+                            return `<details class="rounded-md border ${overdue ? 'border-rose-200 bg-rose-50/60' : 'border-amber-200 bg-amber-50/60'} p-3">
+                                <summary class="flex cursor-pointer flex-wrap items-center justify-between gap-2 text-xs">
+                                    <span class="font-semibold text-slate-800">${escapeHTML(reminder.student_name)}${reminder.student_number ? ` · ${escapeHTML(reminder.student_number)}` : ''} — ${escapeHTML(reminder.class_name)}${reminder.subject ? ` · ${escapeHTML(reminder.subject)}` : ''}</span>
+                                    <span class="font-bold ${overdue ? 'text-rose-700' : 'text-amber-700'}">${overdue ? 'Overdue' : 'Due soon'} · ${escapeHTML(reminder.follow_up_date)}</span>
+                                </summary>
+                                <div class="mt-2 text-[11px] text-slate-600">${CURRENT_USER.isAdmin ? `${escapeHTML(reminder.school_name)} · ` : ''}${escapeHTML(reminder.intervention_type.replace('_', ' '))} · Owner: ${escapeHTML(reminder.owner_name.trim() || 'Unassigned')} · Case ${caseId}</div>
+                                <div class="mt-2 grid gap-2 sm:grid-cols-2">
+                                    <label class="text-[11px] font-semibold text-slate-600">Case status<select id="follow-up-status-${caseId}" class="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs">${['open', 'in_progress', 'resolved'].map(status => `<option value="${status}" ${reminder.status === status ? 'selected' : ''}>${status.replace('_', ' ')}</option>`).join('')}</select></label>
+                                    <label class="text-[11px] font-semibold text-slate-600">Outcome<select id="follow-up-outcome-${caseId}" class="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs">${[['pending', 'Pending follow-up'], ['improved', 'Improved'], ['no_change', 'No change'], ['declined', 'Support declined'], ['referred', 'Referred']].map(([value, label]) => `<option value="${value}" ${reminder.outcome === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+                                    <label class="text-[11px] font-semibold text-slate-600 sm:col-span-2">Review note<textarea id="follow-up-review-note-${caseId}" maxlength="1000" rows="2" placeholder="Record relevant changes since the case opened; avoid confidential details." class="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"></textarea></label>
+                                    <button type="button" onclick="recordLearnerSupportReview(${caseId}, 'follow-up')" class="rounded border border-emerald-300 bg-emerald-50 px-2 py-1.5 text-xs font-semibold text-emerald-800 sm:col-span-2">Record review</button>
+                                </div>
+                            </details>`;
+                        }).join('') + (Number(summary.follow_up_overdue || 0) + Number(summary.follow_up_due_soon || 0) > followUpReminders.length ? '<p class="text-[11px] text-slate-500">Showing the first 100 follow-ups; counts above include all matching cases.</p>' : '')
+                            : '<p class="text-xs text-slate-500">No overdue cases or follow-ups due in the next 7 days.</p>';
+                    }
                 }
-                document.getElementById('early-warning-summary').innerHTML = `
+                summaryContainer.innerHTML = compactOverview ? `
+                    <div class="rounded-lg border border-rose-200 bg-rose-50 p-4"><span class="text-[11px] font-semibold text-rose-700">Action needed</span><div class="mt-1 text-xl font-bold text-rose-800">${Number(summary.action_needed)}</div></div>
+                    <div class="rounded-lg border border-orange-200 bg-orange-50 p-4"><span class="text-[11px] font-semibold text-orange-700">At risk</span><div class="mt-1 text-xl font-bold text-orange-800">${Number(summary.at_risk)}</div></div>
+                    <div class="rounded-lg border border-rose-200 bg-rose-50 p-4"><span class="text-[11px] font-semibold text-rose-700">Overdue follow-ups</span><div class="mt-1 text-xl font-bold text-rose-800">${Number(summary.follow_up_overdue || 0)}</div></div>
+                    <div class="rounded-lg border border-amber-200 bg-amber-50 p-4"><span class="text-[11px] font-semibold text-amber-700">Due in 7 days</span><div class="mt-1 text-xl font-bold text-amber-800">${Number(summary.follow_up_due_soon || 0)}</div></div>` : `
                     <div class="rounded-lg border border-rose-200 bg-rose-50 p-4"><span class="text-[11px] font-semibold text-rose-700">Action needed</span><div class="mt-1 text-xl font-bold text-rose-800">${Number(summary.action_needed)}</div></div>
                     <div class="rounded-lg border border-orange-200 bg-orange-50 p-4"><span class="text-[11px] font-semibold text-orange-700">At risk</span><div class="mt-1 text-xl font-bold text-orange-800">${Number(summary.at_risk)}</div></div>
                     <div class="rounded-lg border border-amber-200 bg-amber-50 p-4"><span class="text-[11px] font-semibold text-amber-700">Watch</span><div class="mt-1 text-xl font-bold text-amber-800">${Number(summary.watch)}</div></div>
@@ -10251,7 +10606,7 @@ $csrfToken = ame_csrf_token();
                     <div class="rounded-lg border border-rose-200 bg-rose-50 p-4"><span class="text-[11px] font-semibold text-rose-700">Overdue follow-ups</span><div class="mt-1 text-xl font-bold text-rose-800">${Number(summary.follow_up_overdue || 0)}</div></div>
                     <div class="rounded-lg border border-amber-200 bg-amber-50 p-4"><span class="text-[11px] font-semibold text-amber-700">Due in 7 days</span><div class="mt-1 text-xl font-bold text-amber-800">${Number(summary.follow_up_due_soon || 0)}</div></div>`;
                 const warnings = Array.isArray(result.warnings) ? result.warnings : [];
-                body.innerHTML = warnings.length ? warnings.map(warning => {
+                if (body) body.innerHTML = warnings.length ? warnings.map(warning => {
                     const cases = (warning.support_cases || []).map(supportCase => {
                         const caseId = Number(supportCase.id);
                         const caseStaff = staffOptions.filter(staff => Number(staff.school_id) === Number(warning.school_id));
@@ -10304,7 +10659,13 @@ $csrfToken = ame_csrf_token();
                     </tr>`;
                 }).join('') : '<tr><td colspan="5" class="px-4 py-4 text-slate-500">No at-risk learners identified for this filter.</td></tr>';
             } catch (error) {
-                body.innerHTML = `<tr><td colspan="5" class="px-4 py-4 text-rose-700">${escapeHTML(error.message)}</td></tr>`;
+                if (body) {
+                    body.innerHTML = `<tr><td colspan="5" class="px-4 py-4 text-rose-700">${escapeHTML(error.message)}</td></tr>`;
+                } else {
+                    summaryContainer.innerHTML = `<p class="sm:col-span-2 xl:col-span-7 text-xs text-rose-700">${escapeHTML(error.message)}</p>`;
+                    const followUpContainer = document.getElementById('early-warning-followups');
+                    if (followUpContainer) followUpContainer.innerHTML = `<p class="text-xs text-rose-700">${escapeHTML(error.message)}</p>`;
+                }
             }
         }
 
@@ -10510,10 +10871,17 @@ $csrfToken = ame_csrf_token();
                     switchTab('staff');
                     document.getElementById('staff-search-input').value = q;
                     renderStaffTable();
-                } else {
+                } else if (CURRENT_USER.isAdmin || SCHOOLS.some(school =>
+                    school.name.toLowerCase().includes(q)
+                    || school.code.toLowerCase().includes(q)
+                    || school.inkhundla.toLowerCase().includes(q)
+                )) {
                     switchTab('schools');
-                    document.getElementById('school-search-input').value = q;
+                    const schoolSearchInput = document.getElementById('school-search-input');
+                    if (schoolSearchInput) schoolSearchInput.value = q;
                     renderSchoolsDirectory();
+                } else {
+                    showToast('No matching student, staff, or school record was found in your school.', 'info');
                 }
             }
         }

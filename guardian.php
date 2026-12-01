@@ -21,7 +21,7 @@ $currentDate = new DateTimeImmutable('now', new DateTimeZone('Africa/Mbabane'));
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex,nofollow">
     <title>Guardian portal | AME-SMS</title>
-    <link rel="stylesheet" href="<?php echo htmlspecialchars(ame_app_url('assets/offline.css?v=5'), ENT_QUOTES, 'UTF-8'); ?>">
+    <link rel="stylesheet" href="<?php echo htmlspecialchars(ame_app_url('assets/offline.css?v=6'), ENT_QUOTES, 'UTF-8'); ?>">
     <style>
         body.guardian-background {
             position: relative;
@@ -120,10 +120,7 @@ $currentDate = new DateTimeImmutable('now', new DateTimeZone('Africa/Mbabane'));
     <nav class="guardian-utility-nav" aria-label="Account and connection">
         <span class="guardian-current-date" aria-label="Current date in Eswatini" title="<?php echo htmlspecialchars($currentDate->format('l, j F Y'), ENT_QUOTES, 'UTF-8'); ?>">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>
-            <time datetime="<?php echo htmlspecialchars($currentDate->format('Y-m-d'), ENT_QUOTES, 'UTF-8'); ?>">
-                <span class="guardian-date-short"><?php echo htmlspecialchars($currentDate->format('j M'), ENT_QUOTES, 'UTF-8'); ?></span>
-                <span class="guardian-date-long"><?php echo htmlspecialchars($currentDate->format('D, j M Y'), ENT_QUOTES, 'UTF-8'); ?></span>
-            </time>
+            <time datetime="<?php echo htmlspecialchars($currentDate->format('Y-m-d'), ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($currentDate->format('D, j M Y'), ENT_QUOTES, 'UTF-8'); ?></time>
         </span>
         <span id="connection-status" class="connection-status" aria-live="polite">Connecting…</span>
         <a href="<?php echo htmlspecialchars(ame_app_url('logout.php'), ENT_QUOTES, 'UTF-8'); ?>">Sign out</a>

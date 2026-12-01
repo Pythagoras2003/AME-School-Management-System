@@ -84,6 +84,24 @@ CREATE TABLE IF NOT EXISTS users (
     KEY idx_users_status (status)
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS principal_notes (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    principal_user_id BIGINT UNSIGNED NOT NULL,
+    school_id BIGINT UNSIGNED NOT NULL,
+    title VARCHAR(160) NOT NULL DEFAULT '',
+    content TEXT NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_principal_notes_owner_updated (principal_user_id, updated_at),
+    CONSTRAINT fk_principal_notes_user
+        FOREIGN KEY (principal_user_id) REFERENCES users (id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT,
+    CONSTRAINT fk_principal_notes_school
+        FOREIGN KEY (school_id) REFERENCES schools (id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS roles (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     code VARCHAR(60) NOT NULL,
@@ -932,6 +950,25 @@ CREATE TABLE IF NOT EXISTS school_meetings (
         FOREIGN KEY (created_by_user_id) REFERENCES users (id)
         ON UPDATE RESTRICT ON DELETE SET NULL,
     CONSTRAINT chk_school_meetings_term CHECK (term IS NULL OR term BETWEEN 1 AND 3)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS school_meeting_notifications (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    meeting_id BIGINT UNSIGNED NOT NULL,
+    recipient_user_id BIGINT UNSIGNED NOT NULL,
+    notification_type ENUM('daily_8am', 'daily_10am', 'meeting_start') NOT NULL,
+    reminder_date DATE NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_school_meeting_notification (meeting_id, recipient_user_id, notification_type, reminder_date),
+    KEY idx_school_meeting_notifications_recipient_date (recipient_user_id, reminder_date, created_at),
+    KEY idx_school_meeting_notifications_date (reminder_date),
+    CONSTRAINT fk_school_meeting_notifications_meeting
+        FOREIGN KEY (meeting_id) REFERENCES school_meetings (id)
+        ON UPDATE RESTRICT ON DELETE CASCADE,
+    CONSTRAINT fk_school_meeting_notifications_recipient
+        FOREIGN KEY (recipient_user_id) REFERENCES users (id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS guardian_student_links (

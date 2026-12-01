@@ -43,6 +43,28 @@ php C:\wamp64\www\AME\maintenance\backup.php
 
 The script writes encrypted `.amebackup` files to `AME_BACKUP_DIR` and removes its own backups older than 30 days after a successful run. It refuses to store backups inside the web-accessible project directory and fails if a referenced private file is missing.
 
+## Schedule school meeting reminders on Windows
+
+The dispatcher creates persistent in-app notifications for upcoming Staff meetings at 08:00 and 10:00 Eswatini time each day, plus a notification when a meeting starts. It tolerates a short scheduler delay and uses unique database keys to prevent duplicate alerts.
+
+On the application host, create one Task Scheduler task that runs every minute:
+
+- Program: the full path to `php.exe` (for example, `C:\wamp64\bin\php\php8.3.14\php.exe`)
+- Arguments: `C:\wamp64\www\AME\maintenance\dispatch-meeting-notifications.php`
+- Start in: `C:\wamp64\www\AME`
+- Repeat: every 1 minute, indefinitely
+- Run as an account that can access the application’s database and environment variables
+
+Run the dispatcher once with `--dry-run` to verify its database access without creating notifications:
+
+```powershell
+php C:\wamp64\www\AME\maintenance\dispatch-meeting-notifications.php --dry-run
+```
+
+For a read-only check of either morning schedule, add `--dry-run-at=YYYY-MM-DD HH:MM:SS` using Eswatini local time.
+
+The task belongs on the server hosting the application, not on each teacher’s computer; a single task serves every user of that application. For separate self-hosted application instances, configure one task on each host. The task on the local development host runs under the interactive Windows account and only runs while that account is signed in. For an unattended server, use a dedicated service account with database and environment access and configure the task to run whether the user is logged on or not; do not run the web application’s PHP code as `SYSTEM`. Monitor Task Scheduler history and the PHP error log for failures.
+
 ## Schedule daily backups on Windows
 
 Create a Task Scheduler task that runs daily at a quiet time (for example, 02:00):

@@ -41,6 +41,7 @@ $counts = [
     'support' => 0,
     'term_reports' => 0,
     'guardian_messages' => 0,
+    'meetings' => 0,
 ];
 $items = [];
 $hasMore = false;
@@ -184,6 +185,48 @@ if (in_array('guardian_messages', $sections, true)) {
             'school_name' => '',
             'severity' => 'normal',
             'action_label' => $isReadOnly ? 'View messages' : 'Open messages',
+        ];
+    }
+}
+
+if (in_array('meetings', $sections, true)) {
+    $scope = ame_action_reminder_school_scope('sm', $schoolId);
+    $meetingWhere = ' WHERE mn.recipient_user_id = :recipient_user_id
+        AND mn.reminder_date = :reminder_date
+        AND sm.meeting_type = \'Staff\'' . $scope['sql'];
+    $meetingParams = array_merge([
+        'recipient_user_id' => (int) $user['id'],
+        'reminder_date' => $today->format('Y-m-d'),
+    ], $scope['params']);
+
+    $countStmt = $pdo->prepare('SELECT COUNT(*) FROM school_meeting_notifications mn
+        JOIN school_meetings sm ON sm.id = mn.meeting_id
+        JOIN schools s ON s.id = sm.school_id AND s.status = \'active\'' . $meetingWhere);
+    $countStmt->execute($meetingParams);
+    $counts['meetings'] = (int) $countStmt->fetchColumn();
+
+    $meetingsStmt = $pdo->prepare('SELECT mn.id, mn.notification_type, sm.title, sm.starts_at, sm.venue, s.name AS school_name
+        FROM school_meeting_notifications mn
+        JOIN school_meetings sm ON sm.id = mn.meeting_id
+        JOIN schools s ON s.id = sm.school_id AND s.status = \'active\'' . $meetingWhere . '
+        ORDER BY mn.created_at DESC, mn.id DESC
+        LIMIT ' . $itemLimit);
+    $meetingsStmt->execute($meetingParams);
+    $meetings = $meetingsStmt->fetchAll();
+    $hasMore = $hasMore || $counts['meetings'] > count($meetings);
+    foreach ($meetings as $meeting) {
+        $startsAt = new DateTimeImmutable((string) $meeting['starts_at'], $timezone);
+        $titlePrefix = $meeting['notification_type'] === 'daily_8am'
+            ? '8:00 AM reminder'
+            : ($meeting['notification_type'] === 'daily_10am' ? '10:00 AM reminder' : 'Meeting starting now');
+        $items[] = [
+            'type' => 'meeting',
+            'target' => 'meetings',
+            'title' => $titlePrefix . ': ' . (string) $meeting['title'],
+            'detail' => $startsAt->format('D, j M Y \a\t H:i') . ' | ' . (string) $meeting['venue'],
+            'school_name' => (string) $meeting['school_name'],
+            'severity' => 'normal',
+            'action_label' => 'View meeting',
         ];
     }
 }

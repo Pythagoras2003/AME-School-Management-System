@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../includes/bootstrap.php';
 require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/document-access.php';
 
 header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store, private');
 $user = ame_require_api_user();
 if ($user['role_code'] === 'GUARDIAN') {
     http_response_code(403);
@@ -64,10 +66,11 @@ $principalStmt->execute(['school_id' => (int) $school['id']]);
 $principal = $principalStmt->fetch() ?: null;
 
 $canViewFinance = in_array($user['role_code'], ['SYSTEM_ADMIN', 'PRINCIPAL', 'BURSAR'], true);
-$documentSql = 'SELECT id, category, original_filename, title, media_type, verification_status, expires_on, created_at FROM documents
-    WHERE school_id = :school_id';
-$documentParams = ['school_id' => (int) $school['id']];
-if (!$canViewFinance) $documentSql .= ' AND category <> \'Financial\'';
+$documentScope = ame_document_visibility_scope($user);
+$documentSql = 'SELECT d.id, d.category, d.original_filename, d.title, d.media_type, d.verification_status, d.expires_on, d.created_at FROM documents d
+    WHERE d.school_id = :school_id' . $documentScope['sql'];
+$documentParams = array_merge(['school_id' => (int) $school['id']], $documentScope['params']);
+if (!$canViewFinance) $documentSql .= ' AND d.category <> \'Financial\'';
 $documentStmt = $pdo->prepare($documentSql . ' ORDER BY created_at DESC');
 $documentStmt->execute($documentParams);
 

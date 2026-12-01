@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../includes/bootstrap.php';
 require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/document-access.php';
 
 $user = ame_require_api_user();
 if ($user['role_code'] === 'GUARDIAN') {
@@ -17,12 +18,9 @@ if (!$documentId) {
 }
 
 $pdo = ame_db();
-$schoolClause = $user['is_admin'] ? '' : ' AND d.school_id = :school_id';
-$params = ['id' => $documentId];
-if (!$user['is_admin']) {
-    $params['school_id'] = (int) $user['school_id'];
-}
-$stmt = $pdo->prepare('SELECT d.storage_key, d.original_filename, d.media_type, d.category FROM documents d WHERE d.id = :id' . $schoolClause . ' LIMIT 1');
+$scope = ame_document_visibility_scope($user);
+$params = array_merge(['id' => $documentId], $scope['params']);
+$stmt = $pdo->prepare('SELECT d.storage_key, d.original_filename, d.media_type, d.category FROM documents d WHERE d.id = :id' . $scope['sql'] . ' LIMIT 1');
 $stmt->execute($params);
 $document = $stmt->fetch();
 $canViewFinance = in_array($user['role_code'], ['SYSTEM_ADMIN', 'PRINCIPAL', 'BURSAR'], true);

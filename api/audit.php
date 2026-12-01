@@ -95,6 +95,8 @@ foreach ($stmt->fetchAll() as $row) {
         $detail = $title !== '' ? 'Scheduled a meeting: ' . $title . '.' : 'Scheduled a meeting.';
     } elseif ($action === 'school_location_updated') {
         $detail = 'Updated the school location.';
+    } elseif ($action === 'school_location_submitted') {
+        $detail = 'Submitted school coordinates for administrator verification.';
     } elseif ($action === 'password_changed') {
         $detail = 'Changed a user password.';
     } elseif ($action === 'learner_support_case_created') {

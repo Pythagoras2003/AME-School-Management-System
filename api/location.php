@@ -13,26 +13,40 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     exit;
 }
 
-$actor = ame_require_admin_api();
+$actor = ame_require_api_user();
 if (!ame_verify_csrf($_POST['csrf_token'] ?? null)) {
     http_response_code(400);
     echo json_encode(['success' => false, 'message' => 'Your request expired. Refresh and try again.']);
     exit;
 }
 
-$schoolCode = trim((string) ($_POST['school_code'] ?? ''));
+$isAdmin = !empty($actor['is_admin']);
+$isPrincipal = ($actor['role_code'] ?? '') === 'PRINCIPAL';
+if (!$isAdmin && !$isPrincipal) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'message' => 'Principal or System Administrator access is required.']);
+    exit;
+}
+
+$requestedSchoolCode = trim((string) ($_POST['school_code'] ?? ''));
 $latitude = filter_var($_POST['latitude'] ?? null, FILTER_VALIDATE_FLOAT);
 $longitude = filter_var($_POST['longitude'] ?? null, FILTER_VALIDATE_FLOAT);
 
-if ($schoolCode === '' || $latitude === false || $longitude === false || $latitude < -90 || $latitude > 90 || $longitude < -180 || $longitude > 180) {
+$missingAdminSchoolCode = $isAdmin && $requestedSchoolCode === '';
+$invalidCoordinates = $latitude === false || $longitude === false || $latitude < -90 || $latitude > 90 || $longitude < -180 || $longitude > 180;
+if ($missingAdminSchoolCode || $invalidCoordinates) {
     http_response_code(400);
     echo json_encode(['success' => false, 'message' => 'Select a school and enter valid latitude and longitude values.']);
     exit;
 }
 
 $pdo = ame_db();
-$schoolStmt = $pdo->prepare('SELECT id, name FROM schools WHERE code = :code LIMIT 1');
-$schoolStmt->execute(['code' => $schoolCode]);
+$schoolStmt = $isAdmin
+    ? $pdo->prepare('SELECT id, code, name FROM schools WHERE code = :code LIMIT 1')
+    : $pdo->prepare('SELECT id, code, name FROM schools WHERE id = :school_id AND status = \'active\' LIMIT 1');
+$schoolStmt->execute($isAdmin
+    ? ['code' => $requestedSchoolCode]
+    : ['school_id' => (int) ($actor['school_id'] ?? 0)]);
 $school = $schoolStmt->fetch();
 
 if (!$school) {
@@ -41,12 +55,20 @@ if (!$school) {
     exit;
 }
 
+$schoolCode = (string) $school['code'];
+if ($isPrincipal && $requestedSchoolCode !== '' && !hash_equals($schoolCode, $requestedSchoolCode)) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'message' => 'You can only update your own school location.']);
+    exit;
+}
+
 $pdo->beginTransaction();
 try {
-    $updateStmt = $pdo->prepare('UPDATE schools SET latitude = :latitude, longitude = :longitude, location_verified = 1 WHERE id = :id');
+    $updateStmt = $pdo->prepare('UPDATE schools SET latitude = :latitude, longitude = :longitude, location_verified = :location_verified WHERE id = :id');
     $updateStmt->execute([
         'latitude' => $latitude,
         'longitude' => $longitude,
+        'location_verified' => $isAdmin ? 1 : 0,
         'id' => (int) $school['id'],
     ]);
 
@@ -54,13 +76,14 @@ try {
     $auditStmt->execute([
         'school_id' => (int) $school['id'],
         'actor_id' => (int) $actor['id'],
-        'action_code' => 'school_location_updated',
+        'action_code' => $isAdmin ? 'school_location_updated' : 'school_location_submitted',
         'entity_type' => 'school',
         'entity_id' => $schoolCode,
         'outcome' => 'success',
         'metadata' => json_encode([
             'latitude' => $latitude,
             'longitude' => $longitude,
+            'verified' => $isAdmin,
         ], JSON_THROW_ON_ERROR),
     ]);
 
@@ -76,8 +99,9 @@ try {
 
 echo json_encode([
     'success' => true,
-    'message' => 'School location saved.',
+    'message' => $isAdmin ? 'School location saved and verified.' : 'Coordinates saved and submitted for administrator verification.',
     'school' => $school['name'],
     'latitude' => (float) $latitude,
     'longitude' => (float) $longitude,
+    'verified' => $isAdmin,
 ]);

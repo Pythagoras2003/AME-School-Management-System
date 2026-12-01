@@ -15,6 +15,11 @@ header('Pragma: no-cache');
 $schools = $actor['is_admin']
     ? ame_db()->query("SELECT id, code, name FROM schools WHERE status = 'active' ORDER BY name")->fetchAll()
     : [];
+$staffHomeUrl = ame_app_url('index.php');
+$staffDisplayName = trim($actor['first_name'] . ' ' . $actor['last_name']);
+$staffDisplayRole = $actor['role_name'] . ($actor['school_name'] ? ' • ' . $actor['school_name'] : ' • All Schools');
+$currentDate = new DateTimeImmutable('now', new DateTimeZone('Africa/Mbabane'));
+$schoolLogoPath = ame_app_url('assets/brand/ame-schools-board.png');
 ?>
 <!doctype html>
 <html lang="en">
@@ -24,17 +29,92 @@ $schools = $actor['is_admin']
     <meta name="robots" content="noindex,nofollow">
     <title>Guardian access | AME-SMS</title>
     <link rel="stylesheet" href="<?php echo htmlspecialchars(ame_app_url('assets/offline.css'), ENT_QUOTES, 'UTF-8'); ?>">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <script defer src="<?php echo htmlspecialchars(ame_app_url('assets/pwa-register.js'), ENT_QUOTES, 'UTF-8'); ?>"></script>
     <style>
+        body { background: #f8fafc; color: #0f172a; font-family: Inter, sans-serif; }
+        .management-shell { display: flex; min-height: 100vh; }
+        .management-sidebar {
+            position: fixed;
+            inset: 0 auto 0 0;
+            z-index: 40;
+            display: flex;
+            width: 272px;
+            flex-direction: column;
+            transform: translateX(-100%);
+            border-right: 1px solid #1e293b;
+            background: #0a2540;
+            color: #cbd5e1;
+            transition: transform .2s ease;
+        }
+        .management-sidebar.is-open { transform: translateX(0); }
+        .management-sidebar-backdrop { position: fixed; inset: 0; z-index: 30; background: #0f172a88; backdrop-filter: blur(2px); }
+        .management-sidebar-backdrop[hidden] { display: none; }
+        .management-sidebar .management-brand { min-height: 64px; padding: 10px 20px; border-bottom: 1px solid #ffffff1a; }
+        .management-brand-logo { display: flex; width: 44px; height: 44px; flex: 0 0 44px; align-items: center; justify-content: center; padding: 4px; border: 1px solid #c59b27; border-radius: 9px; background: #fff; }
+        .management-brand-logo img { width: 100%; height: 100%; object-fit: contain; }
+        .management-brand-copy { display: grid; min-width: 0; gap: 2px; }
+        .management-brand-row { display: flex; align-items: center; gap: 6px; }
+        .management-brand-row strong { color: #fff; font-family: "Plus Jakarta Sans", sans-serif; font-size: 14px; font-weight: 800; letter-spacing: -.02em; }
+        .management-brand-row small { padding: 2px 6px; border: 1px solid #c59b274d; border-radius: 4px; background: #c59b2726; color: #e8c85b; font-size: 9px; font-weight: 800; }
+        .management-brand-copy p { margin: 3px 0 0; color: #94a3b8; font-size: 10px; white-space: nowrap; }
+        .management-sidebar nav { flex: 1; overflow-y: auto; padding: 18px 12px; }
+        .management-nav-group { margin-bottom: 18px; }
+        .management-nav-group h2 { margin: 0 0 6px; padding: 0 11px; color: #94a3b8; font-size: 10px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
+        .management-sidebar nav a { display: flex; align-items: center; gap: 12px; margin: 2px 0; padding: 9px 11px; border-radius: 8px; color: #cbd5e1; font-size: 13px; font-weight: 500; text-decoration: none; transition: background .16s ease, color .16s ease; }
+        .management-sidebar nav a i { width: 16px; flex: 0 0 16px; text-align: center; }
+        .management-sidebar .text-amber-300 { color: #fcd34d; }
+        .management-sidebar .text-emerald-300 { color: #6ee7b7; }
+        .management-sidebar .text-emerald-400 { color: #34d399; }
+        .management-sidebar .text-sky-300 { color: #7dd3fc; }
+        .management-sidebar .text-sky-400 { color: #38bdf8; }
+        .management-sidebar .text-indigo-400 { color: #818cf8; }
+        .management-sidebar .text-purple-400 { color: #c084fc; }
+        .management-sidebar .text-cyan-300 { color: #67e8f9; }
+        .management-sidebar .text-rose-300 { color: #fda4af; }
+        .management-sidebar .text-teal-400 { color: #2dd4bf; }
+        .management-sidebar .text-rose-400 { color: #fb7185; }
+        .management-sidebar nav a:hover, .management-sidebar nav a:focus-visible { background: #ffffff10; color: #fff; }
+        .management-sidebar nav a[aria-current="page"] { background: #0b5d3b; color: #fff; box-shadow: inset 3px 0 #f4c84a; }
+        .management-sidebar-user { display: grid; gap: 4px; padding: 14px 16px; border-top: 1px solid #ffffff1a; background: #00000020; }
+        .management-sidebar-user strong { overflow: hidden; color: #fff; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+        .management-sidebar-user span { overflow: hidden; color: #f4c84a; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+        .management-workspace { min-width: 0; min-height: 100vh; flex: 1; }
         .management-header {
             position: sticky;
             top: 0;
             z-index: 20;
-            min-height: 68px;
-            padding-top: 9px;
-            padding-bottom: 9px;
-            box-shadow: 0 4px 16px #071b2e20;
+            display: flex;
+            flex-direction: column;
+            align-items: stretch;
+            gap: 0;
+            padding: 0;
+            border-bottom: 1px solid #dce5eb;
+            background: #fff;
+            color: #102b45;
+            box-shadow: none;
         }
+        .management-header .management-header-top { display: flex; min-height: 64px; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 24px; }
+        .management-header .management-header-title { display: flex; min-width: 0; align-items: center; gap: 12px; color: #102b45; font-size: 13px; font-weight: 700; }
+        .management-breadcrumb { display: flex; min-width: 0; align-items: center; gap: 9px; }
+        .management-breadcrumb > span { color: #94a3b8 !important; font-size: 11px !important; font-weight: 600; }
+        .management-breadcrumb > i { color: #cbd5e1; font-size: 9px; }
+        .management-breadcrumb > strong { overflow: hidden; color: #102b45; font-family: "Plus Jakarta Sans", sans-serif; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+        .management-menu-toggle { display: inline-flex; width: 36px; height: 36px; align-items: center; justify-content: center; border: 0; border-radius: 8px; background: transparent; color: #475569; cursor: pointer; }
+        .management-menu-toggle svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-width: 2; }
+        .management-menu-toggle:hover { background: #f1f5f9; }
+        .management-header-account { display: flex; align-items: center; gap: 10px; padding: 5px 7px 5px 10px; border: 1px solid #e2e8f0; border-radius: 9px; background: #f8fafc; }
+        .management-header .management-account-copy { display: grid; gap: 2px; text-align: right; }
+        .management-account-copy strong { color: #102b45; font-size: 12px; }
+        .management-account-copy span { color: #64748b !important; font-size: 10px !important; }
+        .management-header .management-header-account > a { padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; color: #334155; font-size: 11px; font-weight: 700; text-decoration: none; }
+        .management-header-account > a:hover { background: #f8fafc; }
+        .management-header .management-scope-bar { display: flex; min-height: 38px; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 24px; border-top: 1px solid #1e293b; background: #0f172a; color: #cbd5e1; font-size: 10px; }
+        .management-scope-info, .management-scope-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+        .management-header .management-scope-badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 7px; border: 1px solid #10b9814d; border-radius: 5px; background: #10b98120; color: #6ee7b7; font-weight: 700; }
+        .management-scope-meta i { margin-right: 4px; color: #fbbf24; }
+        .management-scope-meta { color: #cbd5e1; font-variant-numeric: tabular-nums; }
         .management-brand {
             display: flex;
             align-items: center;
@@ -42,62 +122,36 @@ $schools = $actor['is_admin']
             color: #fff;
             text-decoration: none;
         }
-        .management-brand-emblems {
+        .management-page { width: 100%; max-width: 1440px; margin: 0 auto; padding: 24px; }
+        .management-page h1, .management-panel h2 { font-family: "Plus Jakarta Sans", sans-serif; }
+        .management-page-heading {
             display: flex;
             align-items: center;
-            gap: 7px;
-            padding: 5px 9px;
-            border: 1px solid #ffffff35;
-            border-radius: 12px;
-            background: #ffffff10;
-        }
-        .management-brand-emblems img { display: block; width: 29px; height: 38px; object-fit: contain; }
-        .management-emblem-divider { width: 1px; height: 27px; background: #ffffff45; }
-        .management-brand-copy { display: grid; gap: 2px; }
-        .management-brand-copy strong { font-size: 14px; letter-spacing: .02em; }
-        .management-brand-copy small { color: #c9d8e2; font-size: 11px; }
-        .management-header nav { gap: 8px; }
-        .management-header nav a { padding: 8px 10px; border-radius: 7px; }
-        .management-header nav a:hover { background: #ffffff12; }
-        .management-page { width: min(1180px, calc(100% - 32px)); margin-top: 28px; }
-        .management-hero {
-            position: relative;
-            overflow: hidden;
+            justify-content: space-between;
+            gap: 24px;
             margin-bottom: 18px;
-            padding: clamp(22px, 4vw, 36px);
-            border: 1px solid #173c5b;
-            border-radius: 20px;
-            background: radial-gradient(circle at 92% 10%, #14b8a633, transparent 31%), linear-gradient(115deg, #0a2540, #103559);
-            color: #fff;
-            box-shadow: 0 16px 36px #0a25401c;
+            padding: 0 0 4px;
         }
-        .management-hero .eyebrow { color: #7ee6d0; }
-        .management-hero h1 { margin-bottom: 10px; color: #fff; font-size: clamp(27px, 5vw, 39px); }
-        .management-hero > p:last-child { max-width: 820px; margin: 0; color: #d7e4eb; font-size: 14px; }
+        .management-page-heading .eyebrow { margin-bottom: 5px; color: #0b7353; }
+        .management-page-heading h1 { margin: 0; color: #102b45; font-size: clamp(23px, 3vw, 30px); line-height: 1.2; }
+        .management-page-heading-copy > p:last-child { max-width: 820px; margin: 7px 0 0; color: #64748b; font-size: 13px; }
         .management-hero-badge {
             display: inline-flex;
             align-items: center;
             gap: 7px;
-            margin-bottom: 14px;
+            flex: 0 0 auto;
+            margin: 2px 0 0;
             padding: 6px 10px;
-            border: 1px solid #ffffff35;
+            border: 1px solid #cfe9df;
             border-radius: 999px;
-            background: #ffffff12;
-            color: #e7fbf6;
+            background: #effaf7;
+            color: #0b5d3b;
             font-size: 11px;
             font-weight: 700;
         }
-        .management-hero-badge span { color: #7ee6d0; }
-        .management-toolbar {
-            min-height: 68px;
-            margin-bottom: 18px;
-            padding: 12px 16px;
-            border: 1px solid #dce5eb;
-            border-radius: 13px;
-            background: #fff;
-            box-shadow: 0 4px 14px #0a25400a;
-        }
-        .management-school-control { display: flex; align-items: center; gap: 12px; }
+        .management-hero-badge span { color: #0b7353; }
+        .management-toolbar { display: flex; min-height: 0; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; padding: 0; border: 0; background: transparent; box-shadow: none; }
+        .management-school-control { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border: 1px solid #dce5eb; border-radius: 10px; background: #fff; box-shadow: 0 3px 10px #0a25400a; }
         .management-school-control label { flex: 0 0 auto; margin: 0; color: #475569; }
         .management-school-control select { width: min(380px, 55vw); margin: 0; }
         #page-status { color: #0b5d3b; font-size: 13px; }
@@ -141,6 +195,11 @@ $schools = $actor['is_admin']
             background: #effaf7;
             color: #0b5d3b;
         }
+        .management-section-nav a[aria-selected="true"] {
+            border-color: #b9ded5;
+            background: #effaf7;
+            color: #0b5d3b;
+        }
         .management-section-nav svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; }
         .management-nav-count {
             display: inline-grid;
@@ -155,7 +214,7 @@ $schools = $actor['is_admin']
             font-weight: 800;
         }
         .management-nav-count[hidden] { display: none; }
-        #management-content section[id] { scroll-margin-top: 142px; }
+        .management-view[hidden] { display: none !important; }
         .management-panel { min-width: 0; margin: 0; padding: clamp(16px, 2.5vw, 24px); border-color: #dfe7ec; border-radius: 15px; box-shadow: 0 5px 18px #0a25400a; }
         .management-section-heading { margin-bottom: 15px; }
         .management-section-heading h2 { margin: 0; color: #102b45; font-size: 17px; }
@@ -216,6 +275,14 @@ $schools = $actor['is_admin']
             outline: 3px solid #c59b27;
             outline-offset: 2px;
         }
+        .management-menu-toggle:focus-visible, .management-sidebar a:focus-visible { outline: 3px solid #c59b27; outline-offset: 2px; }
+        @media (min-width: 900px) {
+            .management-sidebar { position: sticky; top: 0; height: 100vh; flex: 0 0 272px; transform: none; }
+            .management-menu-toggle { display: none; }
+        }
+        @media (max-width: 1200px) {
+            .management-header .management-scope-bar { align-items: flex-start; flex-direction: column; }
+        }
         @media (max-width: 760px) {
             .management-grid { grid-template-columns: 1fr; }
             .message-inbox { grid-template-columns: minmax(0, 1fr); }
@@ -224,53 +291,120 @@ $schools = $actor['is_admin']
             .chat-message { max-width: 92%; }
         }
         @media (max-width: 650px) {
-            .management-header { align-items: center; }
-            .management-header nav { flex-direction: row; gap: 2px; }
-            .management-header nav a { padding: 7px 6px; font-size: 12px; }
+            .management-header .management-header-top { padding-right: 12px; padding-left: 12px; }
+            .management-page-heading { flex-direction: column; gap: 10px; padding: 18px; }
             .management-section-nav { top: 72px; flex-wrap: nowrap; overflow-x: auto; }
             .management-section-nav a { padding-right: 10px; padding-left: 10px; }
-            .management-brand-emblems { gap: 5px; padding: 4px 6px; }
-            .management-brand-emblems img { width: 24px; height: 33px; }
-            .management-brand-copy small { font-size: 10px; }
-            .management-page { width: min(100% - 24px, 1180px); margin-top: 18px; }
+            .management-page { padding: 16px 12px; }
             .management-toolbar { align-items: stretch; }
             .management-school-control { align-items: stretch; flex-direction: column; gap: 4px; width: 100%; }
             .management-school-control select { width: 100%; }
+            .management-header .management-scope-bar { align-items: flex-start; flex-direction: column; padding: 8px 12px; }
+            .management-scope-meta { gap: 8px; }
+            .management-account-copy span { display: none; }
         }
         @media (max-width: 420px) {
-            .management-header { gap: 7px; padding-right: 10px; padding-left: 10px; }
-            .management-brand { gap: 7px; }
-            .management-brand-emblems img:first-child { display: none; }
-            .management-emblem-divider { display: none; }
-            .management-brand-copy strong { font-size: 12px; }
-            .management-header nav a { font-size: 11px; }
+            .management-header .management-header-top { gap: 7px; padding-right: 10px; padding-left: 10px; }
+            .management-breadcrumb > span, .management-breadcrumb > i { display: none; }
+            .management-account-copy { display: none !important; }
+            .management-header-account { gap: 0; }
         }
     </style>
 </head>
 <body>
-<header class="app-header management-header">
-    <a class="management-brand" href="<?php echo htmlspecialchars(ame_app_url('index.php'), ENT_QUOTES, 'UTF-8'); ?>" aria-label="AME-SMS staff system home">
-        <span class="management-brand-emblems" aria-hidden="true">
-            <img src="<?php echo htmlspecialchars(ame_app_url('assets/brand/ame-methodist-episcopal.svg'), ENT_QUOTES, 'UTF-8'); ?>" alt="">
-            <span class="management-emblem-divider"></span>
-            <img src="<?php echo htmlspecialchars(ame_app_url('assets/brand/ame-schools-board.png'), ENT_QUOTES, 'UTF-8'); ?>" alt="">
+<div class="management-shell">
+<div id="management-sidebar-backdrop" class="management-sidebar-backdrop" hidden onclick="toggleManagementSidebar()"></div>
+<aside id="management-sidebar" class="management-sidebar" aria-label="Staff system navigation">
+    <a class="management-brand" href="<?php echo htmlspecialchars($staffHomeUrl . '?tab=dashboard', ENT_QUOTES, 'UTF-8'); ?>" aria-label="AME-SMS staff system home">
+        <span class="management-brand-logo" aria-hidden="true"><img src="<?php echo htmlspecialchars($schoolLogoPath, ENT_QUOTES, 'UTF-8'); ?>" alt=""></span>
+        <span class="management-brand-copy">
+            <span class="management-brand-row"><strong>AME-SMS</strong><small>ESWATINI</small></span>
+            <p>18th Episcopal District Board</p>
         </span>
-        <span class="management-brand-copy"><strong>AME-SMS</strong><small>Guardian access management</small></span>
     </a>
     <nav aria-label="Main navigation">
-        <a href="<?php echo htmlspecialchars(ame_app_url('index.php'), ENT_QUOTES, 'UTF-8'); ?>">Staff system</a>
-        <a href="<?php echo htmlspecialchars(ame_app_url('logout.php'), ENT_QUOTES, 'UTF-8'); ?>">Sign out</a>
+        <div class="management-nav-group">
+            <h2>Overview</h2>
+            <a href="<?php echo htmlspecialchars($staffHomeUrl . '?tab=dashboard', ENT_QUOTES, 'UTF-8'); ?>"><i class="fa-solid fa-grid-2 text-amber-300" aria-hidden="true"></i><span>School overview</span></a>
+            <a href="<?php echo htmlspecialchars($staffHomeUrl . '?tab=gis', ENT_QUOTES, 'UTF-8'); ?>"><i class="fa-solid fa-map-location-dot text-emerald-400" aria-hidden="true"></i><span>GIS &amp; Regional Map</span></a>
+        </div>
+        <div class="management-nav-group">
+            <h2>Administration</h2>
+            <a href="<?php echo htmlspecialchars($staffHomeUrl . '?tab=schools', ENT_QUOTES, 'UTF-8'); ?>"><i class="fa-solid fa-school text-sky-400" aria-hidden="true"></i><span>Schools Registry</span></a>
+            <a href="<?php echo htmlspecialchars($staffHomeUrl . '?tab=students', ENT_QUOTES, 'UTF-8'); ?>"><i class="fa-solid fa-user-graduate text-indigo-400" aria-hidden="true"></i><span>Students &amp; Enrolment</span></a>
+            <a href="<?php echo htmlspecialchars($staffHomeUrl . '?tab=staff', ENT_QUOTES, 'UTF-8'); ?>"><i class="fa-solid fa-chalkboard-user text-purple-400" aria-hidden="true"></i><span>Staff Directory</span></a>
+            <a href="<?php echo htmlspecialchars(ame_app_url('guardian-management.php'), ENT_QUOTES, 'UTF-8'); ?>" aria-current="page"><i class="fa-solid fa-people-roof text-cyan-300" aria-hidden="true"></i><span>Guardian access</span></a>
+        </div>
+        <div class="management-nav-group">
+            <h2>Operations</h2>
+            <a href="<?php echo htmlspecialchars($staffHomeUrl . '?tab=discipline', ENT_QUOTES, 'UTF-8'); ?>"><i class="fa-solid fa-clipboard-list text-rose-300" aria-hidden="true"></i><span>Disciplinary cases</span></a>
+            <a href="<?php echo htmlspecialchars($staffHomeUrl . '?tab=timetable', ENT_QUOTES, 'UTF-8'); ?>"><i class="fa-solid fa-calendar-week text-sky-300" aria-hidden="true"></i><span>Teacher timetable</span></a>
+            <a href="<?php echo htmlspecialchars($staffHomeUrl . '?tab=meetings', ENT_QUOTES, 'UTF-8'); ?>"><i class="fa-solid fa-calendar-days text-sky-300" aria-hidden="true"></i><span>School Meetings</span></a>
+            <a href="<?php echo htmlspecialchars($staffHomeUrl . '?tab=finance', ENT_QUOTES, 'UTF-8'); ?>"><i class="fa-solid fa-coins text-amber-300" aria-hidden="true"></i><span>Finance &amp; Levies</span></a>
+            <a href="<?php echo htmlspecialchars($staffHomeUrl . '?tab=infrastructure', ENT_QUOTES, 'UTF-8'); ?>"><i class="fa-solid fa-building-columns text-teal-400" aria-hidden="true"></i><span>Infrastructure &amp; Facilities</span></a>
+            <a href="<?php echo htmlspecialchars($staffHomeUrl . '?tab=school-issues', ENT_QUOTES, 'UTF-8'); ?>"><i class="fa-solid fa-list-check text-amber-300" aria-hidden="true"></i><span>School Needs &amp; Follow-up</span></a>
+        </div>
+        <div class="management-nav-group">
+            <h2>Governance</h2>
+            <a href="<?php echo htmlspecialchars($staffHomeUrl . '?tab=reports', ENT_QUOTES, 'UTF-8'); ?>"><i class="fa-solid fa-file-chart-column text-emerald-300" aria-hidden="true"></i><span>Reports &amp; Analytics</span></a>
+            <a href="<?php echo htmlspecialchars($staffHomeUrl . '?tab=documents', ENT_QUOTES, 'UTF-8'); ?>"><i class="fa-solid fa-folder-closed text-amber-300" aria-hidden="true"></i><span>Document Repository</span></a>
+            <a href="<?php echo htmlspecialchars($staffHomeUrl . '?tab=audit', ENT_QUOTES, 'UTF-8'); ?>"><i class="fa-solid fa-shield-halved text-rose-400" aria-hidden="true"></i><span>Audit &amp; Activity Logs</span></a>
+            <a href="<?php echo htmlspecialchars($staffHomeUrl . '?tab=users', ENT_QUOTES, 'UTF-8'); ?>"><i class="fa-solid fa-users-gear text-sky-300" aria-hidden="true"></i><span>Manage users</span></a>
+        </div>
     </nav>
-</header>
+    <div class="management-sidebar-user">
+        <strong><?php echo htmlspecialchars($staffDisplayName, ENT_QUOTES, 'UTF-8'); ?></strong>
+        <span><?php echo htmlspecialchars($staffDisplayRole, ENT_QUOTES, 'UTF-8'); ?></span>
+    </div>
+</aside>
+<div class="management-workspace">
+    <header class="app-header management-header">
+        <div class="management-header-top">
+            <div class="management-header-title">
+                <button id="management-menu-toggle" class="management-menu-toggle" type="button" aria-controls="management-sidebar" aria-expanded="false" aria-label="Open navigation" onclick="toggleManagementSidebar()">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+                </button>
+                <div class="management-breadcrumb">
+                    <span>AME-SMS</span><i class="fa-solid fa-chevron-right" aria-hidden="true"></i><strong>Guardian access</strong>
+                </div>
+            </div>
+            <div class="management-header-account">
+                <div class="management-account-copy">
+                    <strong><?php echo htmlspecialchars($staffDisplayName, ENT_QUOTES, 'UTF-8'); ?></strong>
+                    <span><?php echo htmlspecialchars($staffDisplayRole, ENT_QUOTES, 'UTF-8'); ?></span>
+                </div>
+                <a href="<?php echo htmlspecialchars(ame_app_url('logout.php'), ENT_QUOTES, 'UTF-8'); ?>">Sign out</a>
+            </div>
+        </div>
+        <div class="management-scope-bar">
+            <div class="management-scope-info">
+                <span class="management-scope-badge"><i class="fa-solid fa-lock" aria-hidden="true"></i>
+                    <?php echo $actor['is_admin'] ? 'Global Cross-School Scope' : 'Institution Scope Lock: ' . htmlspecialchars((string) $actor['school_name'], ENT_QUOTES, 'UTF-8'); ?>
+                </span>
+                <span><?php echo $actor['is_admin']
+                    ? 'Select a school to manage its guardian access.'
+                    : 'Guardian records are restricted to this institution.'; ?></span>
+            </div>
+            <div class="management-scope-meta">
+                <span><i class="fa-regular fa-calendar" aria-hidden="true"></i> <time datetime="<?php echo htmlspecialchars($currentDate->format('Y-m-d'), ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($currentDate->format('D, j M Y'), ENT_QUOTES, 'UTF-8'); ?></time></span>
+                <span>Academic Year <?php echo htmlspecialchars($currentDate->format('Y'), ENT_QUOTES, 'UTF-8'); ?></span>
+                <span>•</span>
+                <span><?php echo $actor['is_admin'] ? 'Network scope' : 'Verified school scope'; ?></span>
+            </div>
+        </div>
+    </header>
 <main class="page management-page">
-    <section class="management-hero">
+    <section class="management-page-heading">
+        <div class="management-page-heading-copy">
+            <p class="eyebrow">Family access</p>
+            <h1>Guardian management</h1>
+            <p>Manage verified learner links, school notices, meeting responses and messages.</p>
+        </div>
         <span class="management-hero-badge"><span aria-hidden="true">✓</span> Privacy-controlled access</span>
-        <h1>Guardian accounts and communication</h1>
-        <p>Only staff-verified learner links grant access. Guardians see approved report cards, attendance summaries, school notices and parent meetings—never internal case notes or school-wide financial records.</p>
     </section>
     <div class="toolbar management-toolbar">
-        <div class="management-school-control">
         <?php if ($actor['is_admin']): ?>
+        <div class="management-school-control">
             <label for="school-select">School</label>
             <select id="school-select">
                 <option value="">Choose a school</option>
@@ -278,104 +412,120 @@ $schools = $actor['is_admin']
                     <option value="<?php echo (int) $school['id']; ?>"><?php echo htmlspecialchars($school['name'] . ' (' . $school['code'] . ')', ENT_QUOTES, 'UTF-8'); ?></option>
                 <?php endforeach; ?>
             </select>
-        <?php else: ?>
-            <strong>Managing guardians for <?php echo htmlspecialchars((string) $actor['school_name'], ENT_QUOTES, 'UTF-8'); ?></strong>
-        <?php endif; ?>
         </div>
+        <?php endif; ?>
         <span id="page-status" role="status" aria-live="polite"></span>
     </div>
     <div id="management-content" hidden>
-        <nav class="management-section-nav" aria-label="Guardian access sections">
-            <a href="#guardian-link-section">
+        <nav class="management-section-nav" role="tablist" aria-label="Guardian management sections">
+            <a id="guardian-tab-access" href="#guardian-link-section" role="tab" aria-controls="guardian-panel-access" aria-selected="true" tabindex="0" data-management-tab="access">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20v-1.5a6.5 6.5 0 0 1 13 0V20M16 5.2a3.5 3.5 0 0 1 0 6.6M18 14a5.5 5.5 0 0 1 3.5 5.2V20"/></svg>
                 <span>Guardian access</span>
             </a>
-            <a href="#guardian-notices-section">
+            <a id="guardian-tab-notices" href="#guardian-notices-section" role="tab" aria-controls="guardian-panel-notices" aria-selected="false" tabindex="-1" data-management-tab="notices">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>
                 <span>Notices</span>
             </a>
-            <a href="#guardian-meetings-section">
+            <a id="guardian-tab-meetings" href="#guardian-meetings-section" role="tab" aria-controls="guardian-panel-meetings" aria-selected="false" tabindex="-1" data-management-tab="meetings">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18M8 14h3M8 17h6"/></svg>
                 <span>Meetings</span>
             </a>
-            <a href="#guardian-messages-section">
+            <a id="guardian-tab-messages" href="#guardian-messages-section" role="tab" aria-controls="guardian-panel-messages" aria-selected="false" tabindex="-1" data-management-tab="messages">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8A8.5 8.5 0 0 1 8.7 3.9a8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8z"/></svg>
                 <span>Messages</span>
                 <span id="guardian-nav-message-count" class="management-nav-count" hidden aria-live="polite" aria-atomic="true"></span>
             </a>
         </nav>
-        <div class="management-grid">
-        <section id="guardian-link-section" class="panel management-panel">
-            <div class="management-section-heading">
-                <h2>Create a verified guardian link</h2>
-                <p>Add a guardian and connect them to active learners.</p>
-            </div>
-            <p class="muted">Use a guardian’s unique email address. An existing guardian account can be linked to additional learners in this school. New accounts receive a one-time temporary password that must be changed at first sign-in.</p>
-            <form id="guardian-link-form">
-                <div class="form-grid">
-                    <label>First name<input name="first_name" maxlength="100" required autocomplete="given-name"></label>
-                    <label>Last name<input name="last_name" maxlength="100" required autocomplete="family-name"></label>
-                    <label class="wide">Guardian email<input type="email" name="email" maxlength="254" required autocomplete="email"></label>
-                </div>
-                <label class="block-label" for="student-search">Find active learners</label>
-                <input id="student-search" type="search" placeholder="Search by name or student number">
-                <div id="student-choices" class="student-choices" aria-live="polite"></div>
-                <button class="button primary" type="submit">Create account or link learners</button>
-            </form>
-            <p id="temporary-password" class="secret-output" hidden></p>
-        </section>
-        <section id="guardian-links-section" class="panel management-panel">
-            <div class="management-section-heading">
-                <h2>Verified learner links</h2>
-                <p>Review and revoke guardian access to learner records.</p>
-            </div>
-            <div class="table-wrap"><table><thead><tr><th>Guardian</th><th>Learner</th><th>Linked</th><th>Status</th><th></th></tr></thead><tbody id="links-list"></tbody></table></div>
-        </section>
-        </div>
-        <div class="management-grid">
-        <section id="guardian-notices-section" class="panel management-panel">
-            <div class="management-section-heading">
-                <h2>Publish a guardian notice</h2>
-                <p>Share school updates with linked guardians.</p>
-            </div>
-            <form id="notice-form">
-                <div class="form-grid">
-                    <label>Title<input name="title" maxlength="160" required></label>
-                    <label>Expiry date (optional)<input type="date" name="expires_on"></label>
-                    <label class="wide">Message<textarea name="body" rows="4" maxlength="4000" required></textarea></label>
-                </div>
-                <button class="button primary" type="submit">Publish notice</button>
-            </form>
-            <div id="notices-list" class="stack"></div>
-        </section>
-        <section id="guardian-meetings-section" class="panel management-panel">
-            <div class="management-section-heading">
-                <h2>Meeting attendance responses</h2>
-                <p>See guardian replies to upcoming meetings.</p>
-            </div>
-            <div id="meeting-responses-list" class="stack"></div>
-        </section>
-        </div>
-        <section id="guardian-messages-section" class="panel management-panel management-section">
-            <div class="management-section-heading">
-                <h2>Guardian messages</h2>
-                <p><?php echo $actor['is_admin']
-                    ? 'System Administrators can review guardian conversations but cannot reply. Principals respond on behalf of the school.'
-                    : 'Choose a conversation to read the guardian’s message and reply on behalf of the school.'; ?></p>
-                <span id="messages-pending-count" class="message-pending-count" aria-live="polite">Checking messages…</span>
-            </div>
-            <div id="messages-list" class="message-inbox">
-                <nav id="message-conversations" class="message-conversations" aria-label="Guardian conversations">
-                    <div class="message-empty">Loading conversations…</div>
-                </nav>
-                <section id="message-thread" class="message-thread" aria-label="Selected conversation" aria-live="polite">
-                    <div class="message-empty">Select a conversation to read the messages.</div>
+        <div id="guardian-panel-access" class="management-view" role="tabpanel" aria-labelledby="guardian-tab-access">
+            <div class="management-grid">
+                <section id="guardian-link-section" class="panel management-panel">
+                    <div class="management-section-heading">
+                        <h2>Create a verified guardian link</h2>
+                        <p>Add a guardian and connect them to active learners.</p>
+                    </div>
+                    <p class="muted">Use a guardian’s unique email address. An existing guardian account can be linked to additional learners in this school. New accounts receive a one-time temporary password that must be changed at first sign-in.</p>
+                    <form id="guardian-link-form">
+                        <div class="form-grid">
+                            <label>First name<input name="first_name" maxlength="100" required autocomplete="given-name"></label>
+                            <label>Last name<input name="last_name" maxlength="100" required autocomplete="family-name"></label>
+                            <label class="wide">Guardian email<input type="email" name="email" maxlength="254" required autocomplete="email"></label>
+                        </div>
+                        <label class="block-label" for="student-search">Find active learners</label>
+                        <input id="student-search" type="search" placeholder="Search by name or student number">
+                        <div id="student-choices" class="student-choices" aria-live="polite"></div>
+                        <button class="button primary" type="submit">Create account or link learners</button>
+                    </form>
+                    <p id="temporary-password" class="secret-output" hidden></p>
+                </section>
+                <section id="guardian-links-section" class="panel management-panel">
+                    <div class="management-section-heading">
+                        <h2>Verified learner links</h2>
+                        <p>Review and revoke guardian access to learner records.</p>
+                    </div>
+                    <div class="table-wrap"><table><thead><tr><th>Guardian</th><th>Learner</th><th>Linked</th><th>Status</th><th></th></tr></thead><tbody id="links-list"></tbody></table></div>
                 </section>
             </div>
-        </section>
+        </div>
+        <div id="guardian-panel-notices" class="management-view" role="tabpanel" aria-labelledby="guardian-tab-notices" hidden>
+            <section id="guardian-notices-section" class="panel management-panel">
+                <div class="management-section-heading">
+                    <h2>Publish a guardian notice</h2>
+                    <p>Share school updates with linked guardians.</p>
+                </div>
+                <form id="notice-form">
+                    <div class="form-grid">
+                        <label>Title<input name="title" maxlength="160" required></label>
+                        <label>Expiry date (optional)<input type="date" name="expires_on"></label>
+                        <label class="wide">Message<textarea name="body" rows="4" maxlength="4000" required></textarea></label>
+                    </div>
+                    <button class="button primary" type="submit">Publish notice</button>
+                </form>
+                <div id="notices-list" class="stack"></div>
+            </section>
+        </div>
+        <div id="guardian-panel-meetings" class="management-view" role="tabpanel" aria-labelledby="guardian-tab-meetings" hidden>
+            <section id="guardian-meetings-section" class="panel management-panel">
+                <div class="management-section-heading">
+                    <h2>Meeting attendance responses</h2>
+                    <p>See guardian replies to upcoming meetings.</p>
+                </div>
+                <div id="meeting-responses-list" class="stack"></div>
+            </section>
+        </div>
+        <div id="guardian-panel-messages" class="management-view" role="tabpanel" aria-labelledby="guardian-tab-messages" hidden>
+            <section id="guardian-messages-section" class="panel management-panel management-section">
+                <div class="management-section-heading">
+                    <h2>Guardian messages</h2>
+                    <p><?php echo $actor['is_admin']
+                        ? 'System Administrators can review guardian conversations but cannot reply. Principals respond on behalf of the school.'
+                        : 'Choose a conversation to read the guardian’s message and reply on behalf of the school.'; ?></p>
+                    <span id="messages-pending-count" class="message-pending-count" aria-live="polite">Checking messages…</span>
+                </div>
+                <div id="messages-list" class="message-inbox">
+                    <nav id="message-conversations" class="message-conversations" aria-label="Guardian conversations">
+                        <div class="message-empty">Loading conversations…</div>
+                    </nav>
+                    <section id="message-thread" class="message-thread" aria-label="Selected conversation" aria-live="polite">
+                        <div class="message-empty">Select a conversation to read the messages.</div>
+                    </section>
+                </div>
+            </section>
+        </div>
     </div>
 </main>
+    </div>
+</div>
 <script>
+function toggleManagementSidebar() {
+    const sidebar = document.getElementById('management-sidebar');
+    const backdrop = document.getElementById('management-sidebar-backdrop');
+    const toggle = document.getElementById('management-menu-toggle');
+    const isOpen = sidebar.classList.toggle('is-open');
+    backdrop.hidden = !isOpen;
+    toggle.setAttribute('aria-expanded', String(isOpen));
+    toggle.setAttribute('aria-label', isOpen ? 'Close navigation' : 'Open navigation');
+}
+
 (() => {
     const apiUrl = <?php echo json_encode(ame_app_url('api/guardian-management.php'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
     const csrfToken = <?php echo json_encode(ame_csrf_token(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
@@ -393,6 +543,64 @@ $schools = $actor['is_admin']
     let currentMessages = [];
     let currentMessageCount = 0;
     let selectedMessageId = null;
+    const managementTabs = Array.from(document.querySelectorAll('[data-management-tab]'));
+    const managementPanels = Array.from(document.querySelectorAll('.management-view[role="tabpanel"]'));
+    const managementTabByHash = {
+        'guardian-link-section': 'access',
+        'guardian-links-section': 'access',
+        'guardian-notices-section': 'notices',
+        'guardian-meetings-section': 'meetings',
+        'guardian-messages-section': 'messages'
+    };
+
+    function activateManagementTab(tabName, updateHistory = true, moveFocus = false) {
+        const selectedTab = managementTabs.find(tab => tab.dataset.managementTab === tabName);
+        if (!selectedTab) return;
+
+        managementTabs.forEach(tab => {
+            const isSelected = tab === selectedTab;
+            tab.setAttribute('aria-selected', String(isSelected));
+            tab.tabIndex = isSelected ? 0 : -1;
+        });
+        managementPanels.forEach(panel => {
+            panel.hidden = panel.id !== selectedTab.getAttribute('aria-controls');
+        });
+        if (moveFocus) selectedTab.focus();
+
+        const targetHash = selectedTab.getAttribute('href');
+        if (updateHistory && targetHash && window.location.hash !== targetHash) {
+            window.history.pushState({ guardianManagementTab: tabName }, '', targetHash);
+        }
+    }
+
+    function activateManagementTabFromHash(updateHistory = false) {
+        const tabName = managementTabByHash[window.location.hash.slice(1)] || 'access';
+        activateManagementTab(tabName, updateHistory);
+    }
+
+    const managementSectionNav = document.querySelector('.management-section-nav');
+    managementSectionNav.addEventListener('click', event => {
+        const tab = event.target.closest('[data-management-tab]');
+        if (!tab) return;
+        event.preventDefault();
+        activateManagementTab(tab.dataset.managementTab);
+    });
+    managementSectionNav.addEventListener('keydown', event => {
+        const currentTab = event.target.closest('[data-management-tab]');
+        if (!currentTab) return;
+        const currentIndex = managementTabs.indexOf(currentTab);
+        let nextIndex = currentIndex;
+        if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % managementTabs.length;
+        else if (event.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + managementTabs.length) % managementTabs.length;
+        else if (event.key === 'Home') nextIndex = 0;
+        else if (event.key === 'End') nextIndex = managementTabs.length - 1;
+        else return;
+        event.preventDefault();
+        activateManagementTab(managementTabs[nextIndex].dataset.managementTab, true, true);
+    });
+    window.addEventListener('popstate', () => activateManagementTabFromHash());
+    window.addEventListener('hashchange', () => activateManagementTabFromHash());
+    activateManagementTabFromHash(false);
 
     async function request(url, options = {}) {
         const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store', ...options });

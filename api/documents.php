@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../includes/bootstrap.php';
 require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/document-access.php';
 
 header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store, private');
 $user = ame_require_api_user();
 if ($user['role_code'] === 'GUARDIAN') {
     http_response_code(403);
@@ -23,20 +25,28 @@ $allowedCategories = [
     'School Report',
     'School Information',
     'Financial',
+    'Teacher Records',
     'Vacancy Declaration',
     'Teacher Transfer',
 ];
 
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
-    $where = $user['is_admin'] ? '' : ' AND d.school_id = :school_id';
-    $params = $user['is_admin'] ? [] : ['school_id' => (int) $user['school_id']];
+    $scope = ame_document_visibility_scope($user);
+    $where = $scope['sql'];
+    $params = $scope['params'];
     if (!$canViewFinance) $where .= ' AND d.category <> \'Financial\'';
     $stmt = $pdo->prepare(
         'SELECT d.id, d.category, d.original_filename, d.title, d.tags, d.expires_on,
                 d.verification_status, d.verified_at, d.media_type, d.file_size_bytes, d.created_at,
-                s.name AS school_name, CONCAT(verifier.first_name, \' \', verifier.last_name) AS verified_by_name
+                s.name AS school_name,
+                CASE WHEN d.category = \'Teacher Records\'
+                    THEN NULLIF(TRIM(CONCAT(uploader.first_name, \' \', uploader.last_name)), \'\')
+                    ELSE NULL
+                END AS uploaded_by_name,
+                CONCAT(verifier.first_name, \' \', verifier.last_name) AS verified_by_name
          FROM documents d
          JOIN schools s ON s.id = d.school_id
+         LEFT JOIN users uploader ON uploader.id = d.uploaded_by_user_id
          LEFT JOIN users verifier ON verifier.id = d.verified_by_user_id
          WHERE 1 = 1' . $where . ' ORDER BY d.created_at DESC'
     );
@@ -67,10 +77,9 @@ if ($action === 'verify') {
         exit;
     }
 
-    $documentScope = $user['is_admin'] ? '' : ' AND school_id = :school_id';
-    $documentParams = ['id' => $documentId];
-    if (!$user['is_admin']) $documentParams['school_id'] = (int) $user['school_id'];
-    $documentStmt = $pdo->prepare('SELECT id, school_id, category, verification_status FROM documents WHERE id = :id' . $documentScope . ' LIMIT 1');
+    $scope = ame_document_visibility_scope($user);
+    $documentParams = array_merge(['id' => $documentId], $scope['params']);
+    $documentStmt = $pdo->prepare('SELECT d.id, d.school_id, d.category, d.verification_status FROM documents d WHERE d.id = :id' . $scope['sql'] . ' LIMIT 1');
     $documentStmt->execute($documentParams);
     $document = $documentStmt->fetch();
     if (!$document || (strcasecmp((string) $document['category'], 'Financial') === 0 && !$canViewFinance)) {
@@ -135,6 +144,11 @@ $schoolId = $user['is_admin'] ? (int) ($_POST['school_id'] ?? 0) : (int) $user['
 if (!in_array($category, $allowedCategories, true)) {
     http_response_code(400);
     echo json_encode(['success' => false, 'message' => 'Choose a valid document category.']);
+    exit;
+}
+if ($category === 'Teacher Records' && $user['role_code'] !== 'TEACHER') {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'message' => 'Only teachers can upload documents to their Teacher Records.']);
     exit;
 }
 if (in_array($category, ['Vacancy Declaration', 'Teacher Transfer'], true) && !$user['is_admin']) {

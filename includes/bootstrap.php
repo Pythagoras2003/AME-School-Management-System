@@ -68,6 +68,7 @@ function ame_initialize_database(): void
     ame_ensure_account_security_schema();
     ame_ensure_staff_reporting_schema();
     ame_ensure_school_meeting_schema();
+    ame_ensure_school_meeting_notification_schema();
     ame_ensure_school_assets_schema();
     ame_ensure_document_metadata_schema();
     ame_ensure_school_term_report_schema();
@@ -75,6 +76,24 @@ function ame_initialize_database(): void
     ame_ensure_school_operations_schema();
     ame_ensure_guardian_attendance_followup_schema();
     ame_ensure_phase4_workflow_schema();
+    ame_ensure_principal_notes_schema();
+}
+
+function ame_ensure_principal_notes_schema(): void
+{
+    ame_db()->exec("CREATE TABLE IF NOT EXISTS principal_notes (
+        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+        principal_user_id BIGINT UNSIGNED NOT NULL,
+        school_id BIGINT UNSIGNED NOT NULL,
+        title VARCHAR(160) NOT NULL DEFAULT '',
+        content TEXT NOT NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        PRIMARY KEY (id),
+        KEY idx_principal_notes_owner_updated (principal_user_id, updated_at),
+        CONSTRAINT fk_principal_notes_user FOREIGN KEY (principal_user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+        CONSTRAINT fk_principal_notes_school FOREIGN KEY (school_id) REFERENCES schools (id) ON UPDATE RESTRICT ON DELETE RESTRICT
+    ) ENGINE=InnoDB");
 }
 
 function ame_ensure_guardian_portal_schema(): void
@@ -633,6 +652,24 @@ function ame_ensure_school_meeting_schema(): void
     if (!$termColumn->fetchColumn()) {
         ame_db()->exec('ALTER TABLE school_meetings ADD COLUMN term TINYINT UNSIGNED NULL AFTER meeting_type');
     }
+}
+
+function ame_ensure_school_meeting_notification_schema(): void
+{
+    ame_db()->exec("CREATE TABLE IF NOT EXISTS school_meeting_notifications (
+        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+        meeting_id BIGINT UNSIGNED NOT NULL,
+        recipient_user_id BIGINT UNSIGNED NOT NULL,
+        notification_type ENUM('daily_8am', 'daily_10am', 'meeting_start') NOT NULL,
+        reminder_date DATE NOT NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (id),
+        UNIQUE KEY uq_school_meeting_notification (meeting_id, recipient_user_id, notification_type, reminder_date),
+        KEY idx_school_meeting_notifications_recipient_date (recipient_user_id, reminder_date, created_at),
+        KEY idx_school_meeting_notifications_date (reminder_date),
+        CONSTRAINT fk_school_meeting_notifications_meeting FOREIGN KEY (meeting_id) REFERENCES school_meetings (id) ON UPDATE RESTRICT ON DELETE CASCADE,
+        CONSTRAINT fk_school_meeting_notifications_recipient FOREIGN KEY (recipient_user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE RESTRICT
+    ) ENGINE=InnoDB");
 }
 
 function ame_ensure_staff_reporting_schema(): void
@@ -1407,7 +1444,6 @@ function ame_dashboard_data(): array
     $pdo = ame_db();
 
     $schools = [];
-    $disputedSchools = [];
     $mapLocations = [];
     $documents = [];
     $auditEvents = [];
@@ -1432,7 +1468,7 @@ function ame_dashboard_data(): array
     }
 
     $schoolRows = $pdo->query(
-        "SELECT s.id, s.code, s.name, s.category, s.status, s.latitude, s.longitude,
+        "SELECT s.id, s.code, s.name, s.category, s.status, s.latitude, s.longitude, s.location_verified,
                 r.name AS region_name, c.name AS constituency_name
          FROM schools s
          LEFT JOIN regions r ON r.id = s.region_id
@@ -1475,6 +1511,7 @@ function ame_dashboard_data(): array
             'ratio' => $ratio,
             'lat' => $row['latitude'] !== null ? (float) $row['latitude'] : null,
             'lng' => $row['longitude'] !== null ? (float) $row['longitude'] : null,
+            'locationVerified' => (bool) $row['location_verified'],
             'status' => 'Active',
             'landStatus' => 'Registered school record',
             'infraNote' => 'No profile notes recorded.',
@@ -1535,48 +1572,11 @@ function ame_dashboard_data(): array
         ];
     }
 
-    $disputedRows = $pdo->query(
-        "SELECT s.id, s.code, s.name, s.category, s.latitude, s.longitude,
-                r.name AS region_name, c.name AS constituency_name
-         FROM schools s
-         LEFT JOIN regions r ON r.id = s.region_id
-         LEFT JOIN constituencies c ON c.id = s.constituency_id
-         WHERE s.status = 'disputed'
-         ORDER BY s.name"
-    )->fetchAll();
-    foreach ($disputedRows as $row) {
-        $disputedSchools[] = [
-            'id' => strtolower(str_replace(['-', ' '], '_', $row['code'])),
-            'code' => $row['code'],
-            'name' => $row['name'],
-            'region' => $row['region_name'] ?: 'Region not recorded',
-            'inkhundla' => $row['constituency_name'] ?: 'Inkhundla not recorded',
-            'level' => str_contains(strtolower((string) $row['category']), 'high') ? 'High' : 'Primary',
-            'setting' => 'Registered disputed record',
-            'enrolment' => 0,
-            'teachers' => 0,
-            'classrooms' => 0,
-            'ratio' => 'N/A',
-            'lat' => $row['latitude'] !== null ? (float) $row['latitude'] : null,
-            'lng' => $row['longitude'] !== null ? (float) $row['longitude'] : null,
-            'status' => 'Disputed',
-            'landStatus' => 'Registered disputed record',
-            'infraNote' => 'No profile notes recorded.',
-            'levyExpected' => 0,
-            'levyCollected' => 0,
-        ];
-    }
-    foreach ($disputedSchools as &$school) {
-        if (isset($coordinatesByCode[$school['code']])) {
-            [$school['lat'], $school['lng']] = $coordinatesByCode[$school['code']];
-        }
-    }
-    unset($school);
-
     $documentRows = $pdo->query(
         "SELECT COALESCE(NULLIF(title, ''), original_filename) AS title,
                 category, original_filename, created_at
          FROM documents
+         WHERE category <> 'Teacher Records'
          ORDER BY created_at DESC
          LIMIT 20"
     )->fetchAll();
@@ -1607,7 +1607,6 @@ function ame_dashboard_data(): array
 
     return [
         'schools' => $schools,
-        'disputedSchools' => $disputedSchools,
         'mapLocations' => $mapLocations,
         'documents' => $documents,
         'auditEvents' => $auditEvents,

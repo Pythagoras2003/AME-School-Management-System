@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../includes/action-reminders.php';
+require_once __DIR__ . '/../includes/meeting-notifications.php';
 
 function expectSame($expected, $actual, string $message): void
 {
@@ -27,9 +28,19 @@ expectSame(
     'System Admin should receive oversight reminders'
 );
 expectSame(
-    ['issues', 'support', 'term_reports', 'guardian_messages'],
+    ['issues', 'support', 'term_reports', 'guardian_messages', 'meetings'],
     ame_action_reminder_sections_for_role('PRINCIPAL'),
     'Principal should receive school-level reminders'
+);
+expectSame(
+    ['issues', 'support', 'meetings'],
+    ame_action_reminder_sections_for_role('SECRETARY'),
+    'Secretary should receive staff meeting notifications'
+);
+expectSame(
+    ['issues', 'support', 'meetings'],
+    ame_action_reminder_sections_for_role('TEACHER'),
+    'Teacher should receive staff meeting notifications'
 );
 expectSame(['issues'], ame_action_reminder_sections_for_role('BURSAR'), 'Bursar should only receive issue reminders');
 expectSame(null, ame_action_reminder_sections_for_role('GUARDIAN'), 'Guardian should not receive staff reminders');
@@ -43,6 +54,11 @@ expectSame(
     ['sql' => ' AND r.school_id = :scope_school_id', 'params' => ['scope_school_id' => 42]],
     ame_action_reminder_school_scope('r', 42),
     'School-scoped reminder queries must bind the assigned school'
+);
+expectSame(
+    ['sql' => ' AND sm.school_id = :scope_school_id', 'params' => ['scope_school_id' => 42]],
+    ame_action_reminder_school_scope('sm', 42),
+    'Meeting notifications must be limited to the assigned school'
 );
 expectInvalidArgument(
     static function (): void {
@@ -80,6 +96,33 @@ expectInvalidArgument(
         ame_action_reminder_due_status('2026-12-32', $today);
     },
     'Invalid due dates must be rejected'
+);
+
+$timezone = new DateTimeZone('Africa/Mbabane');
+expectSame(
+    ['daily_8am'],
+    ame_due_meeting_notification_types(new DateTimeImmutable('2026-12-01 08:00:00', $timezone)),
+    'The 8:00 AM reminder should be scheduled'
+);
+expectSame(
+    ['daily_8am'],
+    ame_due_meeting_notification_types(new DateTimeImmutable('2026-12-01 08:04:00', $timezone)),
+    'The 8:00 AM reminder should tolerate a short scheduler delay'
+);
+expectSame(
+    [],
+    ame_due_meeting_notification_types(new DateTimeImmutable('2026-12-01 08:05:00', $timezone)),
+    'The 8:00 AM reminder should not be sent outside its grace window'
+);
+expectSame(
+    ['daily_10am'],
+    ame_due_meeting_notification_types(new DateTimeImmutable('2026-12-01 10:00:00', $timezone)),
+    'The 10:00 AM reminder should be scheduled'
+);
+expectSame(
+    [],
+    ame_due_meeting_notification_types(new DateTimeImmutable('2026-12-01 11:00:00', $timezone)),
+    'No morning reminder should be scheduled at other times'
 );
 
 fwrite(STDOUT, "Action reminder tests passed.\n");
