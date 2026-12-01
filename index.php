@@ -44,14 +44,20 @@ if ($currentUser['role_code'] === 'TEACHER') {
 }
 if ($currentUser['is_admin']) {
     $managedSchools = ame_db()->query("SELECT id, code, name FROM schools WHERE status = 'active' ORDER BY name")->fetchAll();
+    $reportSchools = ame_db()->query('SELECT id, code, name, postal_address, phone, email, fax_cell_phone FROM schools ORDER BY name')->fetchAll();
 } else {
     $managedSchoolsStmt = ame_db()->prepare("SELECT id, code, name FROM schools WHERE status = 'active' AND id = :school_id ORDER BY name");
     $managedSchoolsStmt->execute(['school_id' => (int) $currentUser['school_id']]);
     $managedSchools = $managedSchoolsStmt->fetchAll();
+    $reportSchoolsStmt = ame_db()->prepare('SELECT id, code, name, postal_address, phone, email, fax_cell_phone FROM schools WHERE id = :school_id LIMIT 1');
+    $reportSchoolsStmt->execute(['school_id' => (int) $currentUser['school_id']]);
+    $reportSchools = $reportSchoolsStmt->fetchAll();
 }
 $displayName = trim($currentUser['first_name'] . ' ' . $currentUser['last_name']);
 $displayRole = $currentUser['role_name'] . ($currentUser['school_name'] ? ' • ' . $currentUser['school_name'] : ' • All Schools');
 $displayInitials = strtoupper(substr($currentUser['first_name'], 0, 1) . substr($currentUser['last_name'], 0, 1));
+$currentDate = new DateTimeImmutable('now', new DateTimeZone('Africa/Mbabane'));
+$currentAcademicTerm = min(3, (int) ceil((int) date('n') / 4));
 $schoolLogoPath = ame_app_url('assets/brand/ame-schools-board.png');
 $currentSchoolFilter = $currentUser['is_admin'] ? 'ALL' : $currentUser['school_code'];
 $csrfToken = ame_csrf_token();
@@ -69,6 +75,7 @@ $csrfToken = ame_csrf_token();
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <!-- Leaflet.js -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
@@ -116,6 +123,58 @@ $csrfToken = ame_csrf_token();
             font-feature-settings: "cv02", "cv03", "cv04", "cv11";
             line-height: 1.5;
         }
+        .executive-header {
+            position: relative;
+            overflow: hidden;
+            border: 0;
+            background:
+                radial-gradient(circle at 86% 20%, rgba(197, 155, 39, 0.18), transparent 22rem),
+                linear-gradient(135deg, #0A2540 0%, #123A5A 100%);
+            box-shadow: 0 14px 35px -18px rgba(10, 37, 64, 0.45);
+        }
+        .executive-header::after {
+            content: "";
+            position: absolute;
+            width: 11rem;
+            height: 11rem;
+            right: -5.5rem;
+            bottom: -7rem;
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            border-radius: 9999px;
+            box-shadow: 0 0 0 22px rgba(255, 255, 255, 0.025), 0 0 0 44px rgba(255, 255, 255, 0.018);
+        }
+        .executive-header > * {
+            position: relative;
+            z-index: 1;
+        }
+        .executive-kpi {
+            position: relative;
+            overflow: hidden;
+            min-height: 180px;
+            border-color: #E2E8F0;
+            transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+        }
+        .executive-kpi::before {
+            content: "";
+            position: absolute;
+            inset: 0 auto 0 0;
+            width: 3px;
+            background: var(--kpi-accent, #0B5D3B);
+        }
+        .executive-kpi:hover {
+            transform: translateY(-2px);
+            border-color: #CBD5E1;
+            box-shadow: 0 14px 30px -18px rgba(10, 37, 64, 0.28);
+        }
+        .executive-kpi .kpi-value {
+            font-size: clamp(1.85rem, 2.4vw, 2.35rem);
+            line-height: 1;
+            letter-spacing: -0.04em;
+        }
+        .kpi-enrolment { --kpi-accent: #0B5D3B; }
+        .kpi-staff { --kpi-accent: #315B83; }
+        .kpi-infrastructure { --kpi-accent: #C59B27; }
+        .kpi-finance { --kpi-accent: #16855A; }
         .text-xs {
             font-size: 0.75rem !important;
             line-height: 1.125rem !important;
@@ -296,10 +355,11 @@ $csrfToken = ame_csrf_token();
                 </div>
                 <div>
                     <label class="block font-semibold text-slate-700 mb-1">Institution</label>
-                    <select id="receipt-school" required class="w-full border border-slate-300 rounded-lg px-3 py-2 font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-ame-green">
+                    <select id="receipt-school" onchange="updateReceiptIncomeOptions()" required class="w-full border border-slate-300 rounded-lg px-3 py-2 font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-ame-green">
                         <!-- Populated dynamically based on role scope -->
                     </select>
                     <p id="receipt-school-scope-note" class="mt-1 hidden text-[11px] text-slate-500">Institution is limited to your authorized school.</p>
+                    <p id="receipt-school-fee-policy" class="mt-1 hidden text-[11px] text-amber-800">Use the learner charge ledger for approved non-tuition charges or optional construction contributions. Tuition is not collected through this receipt form.</p>
                 </div>
                 <div class="grid gap-3 sm:grid-cols-2">
                     <div>
@@ -456,6 +516,7 @@ $csrfToken = ame_csrf_token();
                         <a href="<?php echo htmlspecialchars(ame_app_url('guardian-management.php'), ENT_QUOTES, 'UTF-8'); ?>" class="w-full flex items-center gap-3 px-3 py-2 rounded-lg transition hover:bg-white/5 text-left">
                             <i class="fa-solid fa-people-roof w-4 text-center text-cyan-300"></i>
                             <span>Guardian access</span>
+                            <span id="guardian-message-count" class="hidden ml-auto min-w-5 rounded-full bg-rose-500 px-1.5 py-0.5 text-center text-[10px] font-extrabold leading-4 text-white shadow-sm" aria-live="polite" aria-atomic="true"></span>
                         </a>
                     <?php endif; ?>
                     <?php if ($currentUser['is_admin']): ?>
@@ -542,6 +603,10 @@ $csrfToken = ame_csrf_token();
                         <i class="fa-solid fa-building-columns w-4 text-center text-teal-400"></i>
                         <span>Infrastructure & Facilities</span>
                     </button>
+                    <button onclick="switchTab('school-issues')" data-tab="school-issues" class="nav-btn w-full flex items-center gap-3 px-3 py-2 rounded-lg transition hover:bg-white/5 text-left">
+                        <i class="fa-solid fa-list-check w-4 text-center text-amber-300"></i>
+                        <span>School Needs &amp; Follow-up</span>
+                    </button>
                 </div>
 
                 <!-- Group 4: GOVERNANCE -->
@@ -615,6 +680,24 @@ $csrfToken = ame_csrf_token();
 
                     <!-- Right: Authenticated User -->
                     <div class="flex items-center gap-2">
+                        <div id="action-reminders-root" class="relative">
+                            <button id="action-reminders-toggle" type="button" onclick="toggleActionReminders()" aria-expanded="false" aria-controls="action-reminders-panel" aria-label="Action reminders" class="relative inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50">
+                                <i class="fa-solid fa-bell" aria-hidden="true"></i>
+                                <span id="action-reminders-count" class="hidden absolute -right-1 -top-1 min-w-5 rounded-full bg-rose-600 px-1 text-center text-[10px] font-bold leading-5 text-white">0</span>
+                            </button>
+                            <section id="action-reminders-panel" class="hidden absolute right-0 top-full z-[70] mt-2 w-[min(90vw,24rem)] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl" aria-labelledby="action-reminders-title">
+                                <div class="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+                                    <div>
+                                        <h2 id="action-reminders-title" class="text-sm font-bold text-ame-navy">Action reminders</h2>
+                                        <p class="mt-0.5 text-[11px] text-slate-500">Open items that may need your attention.</p>
+                                    </div>
+                                    <button type="button" onclick="loadActionReminders()" class="rounded-md border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50">Refresh</button>
+                                </div>
+                                <div id="action-reminders-list" class="max-h-[65vh] overflow-y-auto p-3" role="status" aria-live="polite">
+                                    <p class="text-xs text-slate-500">Loading action reminders…</p>
+                                </div>
+                            </section>
+                        </div>
                         <div class="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5">
                             <span class="text-right"><strong class="user-display-name block text-xs text-ame-navy"><?php echo htmlspecialchars($displayName, ENT_QUOTES, 'UTF-8'); ?></strong><span class="user-display-role block text-[10px] text-slate-500"><?php echo htmlspecialchars($displayRole, ENT_QUOTES, 'UTF-8'); ?></span></span>
                             <a href="<?php echo htmlspecialchars(ame_app_url('logout.php'), ENT_QUOTES, 'UTF-8'); ?>" class="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">Sign out</a>
@@ -633,7 +716,14 @@ $csrfToken = ame_csrf_token();
                         </span>
                         <span id="scope-lock-desc" class="text-slate-300">Records are restricted to the active school scope.</span>
                     </div>
-                    <div class="hidden md:flex items-center gap-3 text-slate-300 text-[10px]">
+                    <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-300 text-[10px]">
+                        <span class="inline-flex items-center gap-1.5 text-white">
+                            <i class="fa-regular fa-calendar text-amber-300" aria-hidden="true"></i>
+                            <time datetime="<?php echo htmlspecialchars($currentDate->format('Y-m-d'), ENT_QUOTES, 'UTF-8'); ?>" aria-label="Current date in Eswatini" title="<?php echo htmlspecialchars($currentDate->format('l, j F Y'), ENT_QUOTES, 'UTF-8'); ?>">
+                                <span class="sm:hidden"><?php echo htmlspecialchars($currentDate->format('j M'), ENT_QUOTES, 'UTF-8'); ?></span>
+                                <span class="hidden sm:inline"><?php echo htmlspecialchars($currentDate->format('D, j M Y'), ENT_QUOTES, 'UTF-8'); ?></span>
+                            </time>
+                        </span>
                         <span>Academic Year 2026</span>
                         <span>•</span>
                         <span>Verified school scope</span>
@@ -661,26 +751,26 @@ $csrfToken = ame_csrf_token();
                     <?php endif; ?>
 
                     <!-- Executive Header Card -->
-                    <div class="bg-white rounded-xl p-6 border border-slate-200 shadow-card flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div class="executive-header rounded-2xl p-6 sm:p-7 flex flex-col md:flex-row md:items-center justify-between gap-5">
                         <div>
                             <div class="flex items-center gap-2 mb-1">
-                                <span class="text-[11px] font-bold uppercase tracking-wider text-ame-green">18th Episcopal District • Kingdom of Eswatini</span>
-                                <span class="text-slate-300">•</span>
-                                <span class="text-[11px] font-medium text-slate-500">Academic Year 2026</span>
+                                <span class="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-300">18th Episcopal District • Kingdom of Eswatini</span>
+                                <span class="text-white/30">•</span>
+                                <span class="text-[11px] font-medium text-white/70">Academic Year 2026</span>
                             </div>
-                            <h1 id="dash-heading" class="font-heading text-xl sm:text-2xl font-extrabold text-ame-navy tracking-tight">
+                            <h1 id="dash-heading" class="font-heading text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
                                 School Operations Overview
                             </h1>
-                            <p id="dash-subheading" class="text-xs sm:text-sm text-slate-500 mt-0.5">
+                            <p id="dash-subheading" class="text-xs sm:text-sm text-slate-200 mt-1.5 max-w-2xl">
                                 A clear operational view of learner records, academic performance, staff and school priorities.
                             </p>
                         </div>
                         <div class="flex flex-wrap items-center gap-2.5 shrink-0">
-                            <button onclick="switchTab('gis')" class="px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold text-xs hover:bg-slate-50 transition flex items-center gap-2">
-                                <i class="fa-solid fa-map-pin text-ame-green"></i> Open GIS Map
+                            <button onclick="switchTab('gis')" class="px-4 py-2.5 rounded-lg border border-white/20 bg-white/10 text-white font-semibold text-xs hover:bg-white/15 transition flex items-center gap-2 backdrop-blur-sm">
+                                <i class="fa-solid fa-map-location-dot text-amber-300"></i> Open GIS Map
                             </button>
-                            <button id="dash-primary-action" onclick="openReceiptModal()" class="<?php echo $currentUser['is_admin'] ? 'hidden ' : ''; ?>px-4 py-2 rounded-lg bg-ame-navy text-white font-semibold text-xs hover:bg-ame-navyHover transition shadow-xs flex items-center gap-2">
-                                <i class="fa-solid fa-plus text-ame-gold"></i> Record Levy Receipt
+                            <button id="dash-primary-action" onclick="openReceiptModal()" class="<?php echo $currentUser['is_admin'] ? 'hidden ' : ''; ?>px-4 py-2.5 rounded-lg bg-amber-400 text-slate-950 font-bold text-xs hover:bg-amber-300 transition shadow-lg shadow-slate-950/10 flex items-center gap-2">
+                                <i class="fa-solid fa-plus"></i> Record Levy Receipt
                             </button>
                         </div>
                     </div>
@@ -707,7 +797,7 @@ $csrfToken = ame_csrf_token();
                     <div class="grid grid-cols-1 sm:grid-cols-2 <?php echo $disciplinaryCaseCount !== null ? 'xl:grid-cols-5' : 'xl:grid-cols-4'; ?> gap-4">
                         
                         <!-- KPI 1: Total Enrolment -->
-                        <div id="kpi-infrastructure-card" class="bg-white rounded-xl p-5 border border-slate-200 shadow-card">
+                        <div id="kpi-infrastructure-card" class="executive-kpi kpi-enrolment bg-white rounded-xl p-5 border shadow-card">
                             <div class="flex items-center justify-between">
                                 <span class="text-xs font-semibold text-slate-500">Total Learner Enrolment</span>
                                 <span class="w-8 h-8 rounded-lg bg-emerald-50 text-ame-green flex items-center justify-center text-sm">
@@ -715,7 +805,7 @@ $csrfToken = ame_csrf_token();
                                 </span>
                             </div>
                             <div class="mt-3 flex items-baseline justify-between">
-                                <span id="kpi-enrolment" class="font-heading text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums">0</span>
+                                <span id="kpi-enrolment" class="kpi-value font-heading font-extrabold text-slate-900 tabular-nums">0</span>
                                 <span class="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
                                     <i class="fa-solid fa-arrow-up text-[9px]"></i> 2026 Roll
                                 </span>
@@ -724,7 +814,7 @@ $csrfToken = ame_csrf_token();
                         </div>
 
                         <!-- KPI 2: Active Teaching Staff -->
-                        <div class="bg-white rounded-xl p-5 border border-slate-200 shadow-card">
+                        <div class="executive-kpi kpi-staff bg-white rounded-xl p-5 border shadow-card">
                             <div class="flex items-center justify-between">
                                 <span class="text-xs font-semibold text-slate-500">Active Teaching Staff</span>
                                 <span class="w-8 h-8 rounded-lg bg-blue-50 text-ame-navy flex items-center justify-center text-sm">
@@ -732,7 +822,7 @@ $csrfToken = ame_csrf_token();
                                 </span>
                             </div>
                             <div class="mt-3 flex items-baseline justify-between">
-                                <span id="kpi-teachers" class="font-heading text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums">0</span>
+                                <span id="kpi-teachers" class="kpi-value font-heading font-extrabold text-slate-900 tabular-nums">0</span>
                                 <span id="kpi-ratio-badge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 tabular-nums">
                                     Ratio pending
                                 </span>
@@ -741,7 +831,7 @@ $csrfToken = ame_csrf_token();
                         </div>
 
                         <!-- KPI 3: Infrastructure Portfolio -->
-                        <div class="bg-white rounded-xl p-5 border border-slate-200 shadow-card">
+                        <div class="executive-kpi kpi-infrastructure bg-white rounded-xl p-5 border shadow-card">
                             <div class="flex items-center justify-between">
                                 <span class="text-xs font-semibold text-slate-500">Infrastructure Portfolio</span>
                                 <span class="w-8 h-8 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center text-sm">
@@ -749,7 +839,7 @@ $csrfToken = ame_csrf_token();
                                 </span>
                             </div>
                             <div class="mt-3 flex items-baseline justify-between">
-                                <span id="kpi-infra-val" class="font-heading text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums">Live</span>
+                                <span id="kpi-infra-val" class="kpi-value font-heading font-extrabold text-slate-900 tabular-nums">Live</span>
                                 <span id="kpi-classrooms-badge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 tabular-nums">
                                     0 Classrooms
                                 </span>
@@ -758,7 +848,7 @@ $csrfToken = ame_csrf_token();
                         </div>
 
                         <!-- KPI 4: School Levy Collection (STRICTLY HIDDEN FOR SECRETARY) -->
-                        <div id="kpi-finance-card" class="bg-white rounded-xl p-5 border border-slate-200 shadow-card relative">
+                        <div id="kpi-finance-card" class="executive-kpi kpi-finance bg-white rounded-xl p-5 border shadow-card relative">
                             <div class="flex items-center justify-between">
                                 <span class="text-xs font-semibold text-slate-500">School Levy Mobilization</span>
                                 <span class="w-8 h-8 rounded-lg bg-ame-goldSoft text-ame-gold flex items-center justify-center text-sm border border-ame-gold/30">
@@ -766,7 +856,7 @@ $csrfToken = ame_csrf_token();
                                 </span>
                             </div>
                             <div class="mt-3 flex items-baseline justify-between">
-                                <span id="kpi-levy-val" class="font-heading text-2xl sm:text-3xl font-extrabold text-ame-green tabular-nums">E28,810</span>
+                                <span id="kpi-levy-val" class="kpi-value font-heading font-extrabold text-ame-green tabular-nums">E28,810</span>
                                 <span id="kpi-levy-pct" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-ame-green tabular-nums">
                                     82.9%
                                 </span>
@@ -780,17 +870,17 @@ $csrfToken = ame_csrf_token();
                                     <span id="kpi-levy-target">Target: E34,750</span>
                                 </div>
                             </div>
-                            <?php if ($disciplinaryCaseCount !== null): ?>
-                                <div class="bg-white rounded-xl p-5 border border-slate-200 shadow-card">
-                                    <div class="flex items-center justify-between">
-                                        <span class="text-xs font-semibold text-slate-500">Disciplinary cases</span>
-                                        <span class="w-8 h-8 rounded-lg bg-rose-50 text-rose-700 flex items-center justify-center text-sm"><i class="fa-solid fa-clipboard-list"></i></span>
-                                    </div>
-                                    <div class="mt-3"><span class="font-heading text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums"><?php echo number_format($disciplinaryCaseCount); ?></span></div>
-                                    <button type="button" onclick="switchTab('discipline')" class="mt-2 text-xs font-semibold text-ame-green hover:underline"><?php echo number_format($disciplinaryPendingCount); ?> awaiting review · Open case register</button>
-                                </div>
-                            <?php endif; ?>
                         </div>
+                        <?php if ($disciplinaryCaseCount !== null): ?>
+                            <div class="executive-kpi bg-white rounded-xl p-5 border shadow-card" style="--kpi-accent:#E11D48">
+                                <div class="flex items-center justify-between">
+                                    <span class="text-xs font-semibold text-slate-500">Disciplinary cases</span>
+                                    <span class="w-8 h-8 rounded-lg bg-rose-50 text-rose-700 flex items-center justify-center text-sm"><i class="fa-solid fa-clipboard-list"></i></span>
+                                </div>
+                                <div class="mt-3"><span class="kpi-value font-heading font-extrabold text-slate-900 tabular-nums"><?php echo number_format($disciplinaryCaseCount); ?></span></div>
+                                <button type="button" onclick="switchTab('discipline')" class="mt-2 text-xs font-semibold text-ame-green hover:underline"><?php echo number_format($disciplinaryPendingCount); ?> awaiting review · Open case register</button>
+                            </div>
+                        <?php endif; ?>
                     </div>
 
                     <!-- ANALYTICS CHARTS ROW -->
@@ -1039,12 +1129,12 @@ $csrfToken = ame_csrf_token();
                     <?php if (in_array($currentUser['role_code'], ['PRINCIPAL', 'SECRETARY'], true)): ?>
                         <div id="bulk-student-import-panel" class="hidden rounded-xl border border-sky-200 bg-sky-50/40 p-5">
                             <div class="flex flex-wrap items-end justify-between gap-3">
-                                <div><h3 class="font-heading text-sm font-bold text-ame-navy">Bulk learner import</h3><p class="mt-1 text-xs text-slate-600">CSV/TXT or XLSX. Recommended columns: Student Number | First Name | Last Name | Grade / Form. Blank numbers receive a collision-checked school-local STU-year sequence.</p></div>
+                                <div><h3 class="font-heading text-sm font-bold text-ame-navy">Bulk learner import</h3><p class="mt-1 text-xs text-slate-600">CSV/TXT or XLS/XLSX with quoted commas supported. Recommended columns: Student Number | First Name | Last Name | Grade / Form. Rows are checked against the school register; possible same-name matches are warnings only and are never merged automatically.</p></div>
                                 <input id="bulk-student-file" type="file" accept=".csv,.txt,.xls,.xlsx" onchange="previewBulkStudents(event)" class="max-w-full text-xs">
                             </div>
                             <p id="bulk-student-status" class="mt-3 text-xs text-slate-600" aria-live="polite"></p>
-                            <div class="mt-3 overflow-x-auto"><table class="w-full text-left text-xs"><thead class="bg-white text-[11px] uppercase text-slate-500"><tr><th class="p-2">Student number</th><th class="p-2">First name</th><th class="p-2">Last name</th><th class="p-2">Grade / form</th></tr></thead><tbody id="bulk-student-preview" class="divide-y divide-slate-200"></tbody></table></div>
-                            <button type="button" onclick="confirmBulkStudentImport()" class="mt-3 rounded-md bg-ame-green px-4 py-2 text-xs font-bold text-white">Confirm learner import</button>
+                            <div class="mt-3 overflow-x-auto"><table class="w-full text-left text-xs"><thead class="bg-white text-[11px] uppercase text-slate-500"><tr><th class="p-2">Row</th><th class="p-2">Student number</th><th class="p-2">First name</th><th class="p-2">Last name</th><th class="p-2">Grade / form</th><th class="p-2">Preflight checks</th></tr></thead><tbody id="bulk-student-preview" class="divide-y divide-slate-200"></tbody></table></div>
+                            <button id="bulk-student-confirm" type="button" onclick="confirmBulkStudentImport()" disabled class="mt-3 rounded-md bg-ame-green px-4 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">Confirm learner import</button>
                             <button type="button" onclick="document.getElementById('bulk-student-import-panel').classList.add('hidden')" class="mt-3 ml-2 rounded-md border border-slate-300 bg-white px-4 py-2 text-xs font-semibold">Cancel</button>
                         </div>
                     <?php endif; ?>
@@ -1409,6 +1499,73 @@ $csrfToken = ame_csrf_token();
                         </div>
                     </div>
                     <?php endif; ?>
+
+                    <div class="overflow-hidden rounded-xl border border-sky-200 bg-white shadow-card">
+                        <div class="border-b border-sky-100 bg-sky-50/60 px-5 py-4">
+                            <h3 class="font-heading text-sm font-bold text-ame-navy">Learner charge plans and balances</h3>
+                            <p class="mt-1 text-xs text-slate-600">No tuition is configured. High-school charges require an AME approval reference; primary construction contributions are tracked separately as optional targets.</p>
+                        </div>
+                        <?php if ($currentUser['is_admin']): ?>
+                            <form id="learner-charge-schedule-form" onsubmit="createLearnerChargeSchedule(event)" class="grid gap-3 border-b border-slate-100 bg-slate-50/60 p-5 sm:grid-cols-2 lg:grid-cols-6">
+                                <label class="text-xs font-semibold text-slate-700 lg:col-span-2">School
+                                    <select name="school_id" id="learner-charge-school" onchange="updateChargeTypeOptions()" required class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2">
+                                        <option value="">Select eligible school</option>
+                                        <?php foreach ($managedSchools as $managedSchool): ?>
+                                            <?php if (in_array($managedSchool['code'], ['AME-HS-01', 'AME-HS-02'], true) || str_starts_with($managedSchool['code'], 'AME-PR-')): ?>
+                                                <option value="<?php echo (int) $managedSchool['id']; ?>" data-school-code="<?php echo htmlspecialchars($managedSchool['code'], ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($managedSchool['name'], ENT_QUOTES, 'UTF-8'); ?></option>
+                                            <?php endif; ?>
+                                        <?php endforeach; ?>
+                                    </select>
+                                </label>
+                                <label class="text-xs font-semibold text-slate-700">Charge category
+                                    <select name="charge_type" id="learner-charge-type" required class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2">
+                                        <option value="approved_non_tuition">AME-approved non-tuition charge</option>
+                                        <option value="construction_contribution">Optional construction contribution</option>
+                                    </select>
+                                </label>
+                                <label class="text-xs font-semibold text-slate-700">Academic year<input name="year" type="number" min="2000" max="2100" value="<?php echo (int) date('Y'); ?>" required class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></label>
+                                <label class="text-xs font-semibold text-slate-700">Schedule name<input name="name" maxlength="160" required placeholder="Use the approved charge name" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></label>
+                                <label class="text-xs font-semibold text-slate-700">Annual amount per learner (E)<input name="amount" type="number" min="0.01" max="999999999999.99" step="0.01" required class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></label>
+                                <label class="text-xs font-semibold text-slate-700 lg:col-span-2">AME approval reference<input name="approval_reference" maxlength="160" required placeholder="Resolution or approval reference" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></label>
+                                <div class="flex items-end gap-3 lg:col-span-4"><button class="rounded-md bg-ame-green px-4 py-2 text-xs font-bold text-white">Save draft schedule</button><span id="learner-charge-schedule-status" class="text-xs text-slate-600" aria-live="polite"></span></div>
+                            </form>
+                        <?php endif; ?>
+                        <div class="flex flex-wrap items-end gap-3 border-b border-slate-100 p-5">
+                            <label class="text-xs font-semibold text-slate-700">Academic year<input id="learner-finance-year" type="number" min="2000" max="2100" value="<?php echo (int) date('Y'); ?>" class="mt-1 block w-28 rounded-md border border-slate-300 px-3 py-2"></label>
+                            <?php if ($currentUser['is_admin']): ?>
+                                <label class="text-xs font-semibold text-slate-700">School
+                                    <select id="learner-finance-school-filter" class="mt-1 block min-w-56 rounded-md border border-slate-300 bg-white px-3 py-2">
+                                        <option value="ALL">All eligible schools</option>
+                                        <?php foreach ($managedSchools as $managedSchool): ?>
+                                            <?php if (in_array($managedSchool['code'], ['AME-HS-01', 'AME-HS-02'], true) || str_starts_with($managedSchool['code'], 'AME-PR-')): ?>
+                                                <option value="<?php echo (int) $managedSchool['id']; ?>"><?php echo htmlspecialchars($managedSchool['name'], ENT_QUOTES, 'UTF-8'); ?></option>
+                                            <?php endif; ?>
+                                        <?php endforeach; ?>
+                                    </select>
+                                </label>
+                            <?php endif; ?>
+                            <button type="button" onclick="loadLearnerFinance()" class="rounded-md bg-ame-navy px-4 py-2 text-xs font-semibold text-white">Load learner ledger</button>
+                            <p id="learner-finance-summary" class="text-xs text-slate-600" aria-live="polite">Loading annual schedules and learner balances…</p>
+                        </div>
+                        <div class="border-b border-slate-100 p-5">
+                            <h4 class="font-heading text-xs font-bold text-ame-navy">Annual schedules</h4>
+                            <div class="mt-3 overflow-x-auto">
+                                <table class="w-full min-w-[850px] text-left text-xs">
+                                    <thead class="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500"><tr><?php if ($currentUser['is_admin']): ?><th class="px-3 py-2">School</th><?php endif; ?><th class="px-3 py-2">Schedule</th><th class="px-3 py-2">Year</th><th class="px-3 py-2 text-right">Annual amount</th><th class="px-3 py-2">Approval reference</th><th class="px-3 py-2">Status / learners</th><?php if ($currentUser['is_admin']): ?><th class="px-3 py-2">Action</th><?php endif; ?></tr></thead>
+                                    <tbody id="learner-charge-schedules-body" class="divide-y divide-slate-100"><tr><td colspan="<?php echo $currentUser['is_admin'] ? '7' : '5'; ?>" class="px-3 py-4 text-slate-500">Loading schedules…</td></tr></tbody>
+                                </table>
+                            </div>
+                        </div>
+                        <div class="p-5">
+                            <h4 class="font-heading text-xs font-bold text-ame-navy">Learner balances and payment history</h4>
+                            <div class="mt-3 overflow-x-auto">
+                                <table class="w-full min-w-[1000px] text-left text-xs">
+                                    <thead class="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500"><tr><?php if ($currentUser['is_admin']): ?><th class="px-3 py-2">School</th><?php endif; ?><th class="px-3 py-2">Learner</th><th class="px-3 py-2">Charge / contribution</th><th class="px-3 py-2 text-right">Annual target</th><th class="px-3 py-2 text-right">Received</th><th class="px-3 py-2 text-right">Balance to target</th><?php if (in_array($currentUser['role_code'], ['PRINCIPAL', 'BURSAR'], true)): ?><th class="px-3 py-2">Record payment</th><?php endif; ?></tr></thead>
+                                    <tbody id="learner-charges-body" class="divide-y divide-slate-100"><tr><td colspan="<?php echo $currentUser['is_admin'] ? '6' : (in_array($currentUser['role_code'], ['PRINCIPAL', 'BURSAR'], true) ? '7' : '6'); ?>" class="px-3 py-4 text-slate-500">Load a year to view learner balances.</td></tr></tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
 
                     <!-- School Levy Progress Table -->
                     <div class="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
@@ -1837,6 +1994,86 @@ $csrfToken = ame_csrf_token();
                 <!-- ========================================================= -->
                 <!-- TAB 7: GIS & REGIONAL MAP (Leaflet.js + Layer Toggles)    -->
                 <!-- ========================================================= -->
+                <section id="view-school-issues" class="view-section hidden space-y-5">
+                    <div class="rounded-xl border border-slate-200 bg-white p-5 shadow-card">
+                        <div class="flex flex-wrap items-start justify-between gap-3">
+                            <div>
+                                <h2 class="font-heading text-lg font-bold text-ame-navy">School needs &amp; follow-up</h2>
+                                <p class="mt-1 max-w-3xl text-xs text-slate-600">Report practical school needs—such as water, repairs, safety, or teaching resources—and track the next action, responsible person, due date, and progress. Please keep reports factual and do not include confidential learner or staff details.</p>
+                            </div>
+                            <?php if ($currentUser['is_admin']): ?>
+                                <label class="text-xs font-semibold text-slate-700">School
+                                    <select id="school-issue-school-filter" onchange="loadSchoolIssues()" class="mt-1 rounded-md border border-slate-300 bg-white px-3 py-2">
+                                        <option value="ALL">All schools</option>
+                                        <?php foreach ($managedSchools as $managedSchool): ?>
+                                            <option value="<?php echo (int) $managedSchool['id']; ?>"><?php echo htmlspecialchars($managedSchool['name'], ENT_QUOTES, 'UTF-8'); ?></option>
+                                        <?php endforeach; ?>
+                                    </select>
+                                </label>
+                            <?php endif; ?>
+                        </div>
+                    </div>
+                    <form id="school-issue-create-form" onsubmit="createSchoolIssue(event)" class="rounded-xl border border-amber-200 bg-white p-5 shadow-card">
+                        <h3 class="font-heading text-sm font-bold text-ame-navy">Report a school need</h3>
+                        <div class="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                            <?php if ($currentUser['is_admin']): ?>
+                                <label class="text-xs font-semibold text-slate-700">School
+                                    <select name="school_id" required class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2">
+                                        <option value="">Select school</option>
+                                        <?php foreach ($managedSchools as $managedSchool): ?>
+                                            <option value="<?php echo (int) $managedSchool['id']; ?>"><?php echo htmlspecialchars($managedSchool['name'], ENT_QUOTES, 'UTF-8'); ?></option>
+                                        <?php endforeach; ?>
+                                    </select>
+                                </label>
+                            <?php endif; ?>
+                            <label class="text-xs font-semibold text-slate-700">Issue area
+                                <select name="category" required class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2">
+                                    <option value="water">Water</option><option value="sanitation">Sanitation</option><option value="infrastructure">Infrastructure</option><option value="teaching_resources">Teaching resources</option><option value="safety">Safety</option><option value="utilities">Utilities</option><option value="other">Other</option>
+                                </select>
+                            </label>
+                            <label class="text-xs font-semibold text-slate-700">Priority
+                                <select name="priority" required class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2">
+                                    <option value="low">Low</option><option value="normal" selected>Normal</option><option value="high">High</option><option value="urgent">Urgent</option>
+                                </select>
+                            </label>
+                            <label class="text-xs font-semibold text-slate-700">Short title<input name="title" maxlength="160" required class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></label>
+                            <label class="text-xs font-semibold text-slate-700 sm:col-span-2">What needs attention?<textarea name="description" maxlength="2000" rows="2" required class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></textarea></label>
+                            <label class="text-xs font-semibold text-slate-700 sm:col-span-2">Suggested next action<textarea name="next_action" maxlength="1000" rows="2" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></textarea></label>
+                            <label class="text-xs font-semibold text-slate-700">Target date (optional)<input name="due_date" type="date" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></label>
+                        </div>
+                        <div class="mt-3 flex flex-wrap items-center gap-3">
+                            <button class="rounded-md bg-ame-green px-4 py-2 text-xs font-bold text-white">Submit for follow-up</button>
+                            <span id="school-issue-create-status" class="text-xs text-slate-600" aria-live="polite"></span>
+                        </div>
+                    </form>
+                    <div class="grid gap-3 sm:grid-cols-3" aria-label="School needs requiring attention" aria-live="polite">
+                        <div class="rounded-xl border border-rose-200 bg-rose-50 p-4">
+                            <div class="text-[11px] font-semibold uppercase tracking-wide text-rose-700">Overdue follow-ups</div>
+                            <div id="school-issues-attention-overdue" class="mt-1 font-heading text-2xl font-extrabold text-rose-900 tabular-nums">—</div>
+                        </div>
+                        <div class="rounded-xl border border-amber-200 bg-amber-50 p-4">
+                            <div class="text-[11px] font-semibold uppercase tracking-wide text-amber-800">Active high / urgent</div>
+                            <div id="school-issues-attention-priority" class="mt-1 font-heading text-2xl font-extrabold text-amber-950 tabular-nums">—</div>
+                        </div>
+                        <div class="rounded-xl border border-sky-200 bg-sky-50 p-4">
+                            <div class="text-[11px] font-semibold uppercase tracking-wide text-sky-800">Due in next 7 days</div>
+                            <div id="school-issues-attention-due-soon" class="mt-1 font-heading text-2xl font-extrabold text-sky-950 tabular-nums">—</div>
+                        </div>
+                    </div>
+                    <div class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-card">
+                        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
+                            <div><h3 class="font-heading text-sm font-bold text-ame-navy">Reported needs &amp; follow-ups</h3><p id="school-issues-summary" class="mt-1 text-xs text-slate-500" aria-live="polite">Loading school needs…</p></div>
+                            <button type="button" onclick="loadSchoolIssues()" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700">Refresh</button>
+                        </div>
+                        <div class="overflow-x-auto">
+                            <table class="w-full min-w-[1000px] text-left text-xs">
+                                <thead class="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr><?php if ($currentUser['is_admin']): ?><th class="px-4 py-3">School</th><?php endif; ?><th class="px-4 py-3">Need</th><th class="px-4 py-3">Priority</th><th class="px-4 py-3">Next action</th><th class="px-4 py-3">Owner</th><th class="px-4 py-3">Due</th><th class="px-4 py-3">Status</th><?php if ($currentUser['is_admin'] || $currentUser['role_code'] === 'PRINCIPAL'): ?><th class="px-4 py-3">Update</th><?php endif; ?></tr></thead>
+                                <tbody id="school-issues-body" class="divide-y divide-slate-100"><tr><td colspan="<?php echo $currentUser['is_admin'] ? '8' : (($currentUser['role_code'] === 'PRINCIPAL') ? '7' : '6'); ?>" class="px-4 py-5 text-slate-500">Loading school needs…</td></tr></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
                 <section id="view-gis" class="view-section hidden space-y-5">
                     <div class="bg-white rounded-xl p-5 border border-slate-200 shadow-card">
                         <div class="flex flex-wrap items-center justify-between gap-4 mb-4">
@@ -1951,21 +2188,107 @@ $csrfToken = ame_csrf_token();
                 <!-- TAB 8: REPORTS & ANALYTICS                                -->
                 <!-- ========================================================= -->
                 <section id="view-reports" class="view-section hidden space-y-5">
-                    <div class="bg-white rounded-xl p-6 border border-slate-200 shadow-card">
+                    <div class="rounded-xl border border-slate-200 bg-white p-5 shadow-card">
+                        <div class="flex flex-wrap items-start justify-between gap-3">
+                            <div>
+                                <h2 class="font-heading text-lg font-bold text-ame-navy">Choose report sections</h2>
+                                <p class="mt-1 text-xs text-slate-500">Select the reports you want to view. Nothing is displayed until you choose a section.</p>
+                            </div>
+                            <div class="flex gap-2">
+                                <button type="button" onclick="showAllReportPanels()" class="rounded-md bg-ame-green px-3 py-2 text-xs font-semibold text-white">Show all available</button>
+                                <button type="button" onclick="clearReportPanels()" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700">Clear selection</button>
+                            </div>
+                        </div>
+                        <fieldset class="mt-4">
+                            <legend class="sr-only">Available report sections</legend>
+                            <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                                <label class="flex items-start gap-2 rounded-lg border border-slate-200 p-3 text-xs font-semibold text-slate-700">
+                                    <input type="checkbox" value="institutional-board" data-report-section-option onchange="toggleReportPanel(this)" class="mt-0.5 accent-emerald-700">
+                                    <span>Institutional &amp; board report exports</span>
+                                </label>
+                                <?php if ($currentUser['is_admin'] || $currentUser['role_code'] === 'PRINCIPAL'): ?>
+                                    <label class="flex items-start gap-2 rounded-lg border border-slate-200 p-3 text-xs font-semibold text-slate-700">
+                                        <input type="checkbox" value="termly-school-reports" data-report-section-option onchange="toggleReportPanel(this)" class="mt-0.5 accent-emerald-700">
+                                        <span>Termly school reports</span>
+                                    </label>
+                                <?php endif; ?>
+                                <?php if ($currentUser['is_admin'] || in_array($currentUser['role_code'], ['PRINCIPAL', 'BURSAR'], true)): ?>
+                                    <label class="flex items-start gap-2 rounded-lg border border-slate-200 p-3 text-xs font-semibold text-slate-700">
+                                        <input type="checkbox" value="financial-activity" data-report-section-option onchange="toggleReportPanel(this)" class="mt-0.5 accent-emerald-700">
+                                        <span>Financial activity</span>
+                                    </label>
+                                <?php endif; ?>
+                                <?php if ($currentUser['is_admin'] || $currentUser['role_code'] === 'PRINCIPAL'): ?>
+                                    <label class="flex items-start gap-2 rounded-lg border border-slate-200 p-3 text-xs font-semibold text-slate-700">
+                                        <input type="checkbox" value="comprehensive-overview" data-report-section-option onchange="toggleReportPanel(this)" class="mt-0.5 accent-emerald-700">
+                                        <span>Comprehensive school overview</span>
+                                    </label>
+                                <?php endif; ?>
+                                <?php if (in_array($currentUser['role_code'], ['PRINCIPAL', 'SECRETARY'], true)): ?>
+                                    <label class="flex items-start gap-2 rounded-lg border border-slate-200 p-3 text-xs font-semibold text-slate-700">
+                                        <input type="checkbox" value="class-assessments" data-report-section-option onchange="toggleReportPanel(this)" class="mt-0.5 accent-emerald-700">
+                                        <span>Class lists &amp; assessment marks</span>
+                                    </label>
+                                <?php endif; ?>
+                                <?php if ($currentUser['is_admin'] || in_array($currentUser['role_code'], ['PRINCIPAL', 'SECRETARY'], true)): ?>
+                                    <label class="flex items-start gap-2 rounded-lg border border-slate-200 p-3 text-xs font-semibold text-slate-700">
+                                        <input type="checkbox" value="principal-command-center" data-report-section-option onchange="toggleReportPanel(this)" class="mt-0.5 accent-emerald-700">
+                                        <span>Principal command center</span>
+                                    </label>
+                                <?php endif; ?>
+                                <?php if (in_array($currentUser['role_code'], ['SYSTEM_ADMIN', 'PRINCIPAL', 'SECRETARY'], true)): ?>
+                                    <label class="flex items-start gap-2 rounded-lg border border-slate-200 p-3 text-xs font-semibold text-slate-700">
+                                        <input type="checkbox" value="student-report-cards" data-report-section-option onchange="toggleReportPanel(this)" class="mt-0.5 accent-emerald-700">
+                                        <span>Student report cards &amp; promotion register</span>
+                                    </label>
+                                <?php endif; ?>
+                            </div>
+                        </fieldset>
+                        <p id="reports-selection-status" class="mt-3 text-xs text-slate-500" role="status" aria-live="polite">No report sections selected.</p>
+                    </div>
+                    <div data-report-panel="institutional-board" class="hidden bg-white rounded-xl p-6 border border-slate-200 shadow-card">
                         <h2 class="font-heading font-bold text-lg text-ame-navy">Institutional & Board Reporting Engine</h2>
                         <p class="text-xs text-slate-500 mt-0.5">Export permissions are strictly governed by Section 9 institutional and financial clearance.</p>
-
-                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-5">
+                        <div class="mt-4 flex flex-wrap items-end gap-3 rounded-lg bg-slate-50 p-3">
+                            <?php if ($currentUser['is_admin']): ?>
+                                <label class="text-xs font-semibold text-slate-700">School
+                                    <select id="report-export-school" class="mt-1 block min-w-48 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs">
+                                        <option value="ALL">All schools</option>
+                                        <?php foreach ($managedSchools as $managedSchool): ?>
+                                            <option value="<?php echo htmlspecialchars($managedSchool['code'], ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($managedSchool['name'], ENT_QUOTES, 'UTF-8'); ?></option>
+                                        <?php endforeach; ?>
+                                    </select>
+                                </label>
+                            <?php endif; ?>
+                            <label class="text-xs font-semibold text-slate-700">Academic year
+                                <input id="report-export-year" type="number" min="2000" max="2100" value="<?php echo (int) date('Y'); ?>" class="mt-1 block w-28 rounded-md border border-slate-300 px-3 py-2 text-xs">
+                            </label>
+                            <label class="text-xs font-semibold text-slate-700">Term
+                                <select id="report-export-term" class="mt-1 block rounded-md border border-slate-300 bg-white px-3 py-2 text-xs">
+                                    <option value="1" <?php echo $currentAcademicTerm === 1 ? 'selected' : ''; ?>>Term 1</option>
+                                    <option value="2" <?php echo $currentAcademicTerm === 2 ? 'selected' : ''; ?>>Term 2</option>
+                                    <option value="3" <?php echo $currentAcademicTerm === 3 ? 'selected' : ''; ?>>Term 3</option>
+                                </select>
+                            </label>
+                            <?php if ($currentUser['is_admin']): ?>
+                                <p class="text-[11px] text-slate-500">All-schools ledger exports create a separate branded worksheet for each school.</p>
+                            <?php else: ?>
+                                <p class="text-[11px] text-slate-500">Exports use your assigned school and include its emblem and contact details.</p>
+                            <?php endif; ?>
+                        </div>
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">
+                            <?php if ($currentUser['is_admin'] || $currentUser['role_code'] === 'PRINCIPAL'): ?>
                             <div class="p-5 rounded-xl border border-slate-200 bg-slate-50/50 flex flex-col justify-between">
                                 <div>
                                     <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-emerald-50 text-ame-green border border-emerald-200">Section 9.1</span>
                                     <h3 class="font-heading font-bold text-sm text-ame-navy mt-2">Institution Termly Profile</h3>
                                     <p class="text-xs text-slate-600 mt-1">Learner roll, class ratios, educator qualifications, and facility audit for the active school scope.</p>
                                 </div>
-                                <button onclick="showToast('Generated Institution Termly Report (PDF).', 'success')" class="mt-4 w-full py-2 rounded-lg bg-ame-navy text-white text-xs font-semibold hover:bg-ame-navyHover transition">
+                                <button type="button" onclick="downloadInstitutionTermlyProfile()" class="mt-4 w-full py-2 rounded-lg bg-ame-navy text-white text-xs font-semibold hover:bg-ame-navyHover transition">
                                     <i class="fa-solid fa-download mr-1.5"></i> Export School Report
                                 </button>
                             </div>
+                            <?php endif; ?>
 
                             <div id="report-consolidated-card" class="p-5 rounded-xl border border-ame-gold/60 bg-ame-goldSoft/40 flex flex-col justify-between">
                                 <div>
@@ -1978,20 +2301,88 @@ $csrfToken = ame_csrf_token();
                                 </button>
                             </div>
 
-                            <div id="report-financial-card" class="p-5 rounded-xl border border-slate-200 bg-slate-50/50 flex flex-col justify-between">
+                            <div id="report-financial-card" class="<?php echo ($currentUser['is_admin'] || in_array($currentUser['role_code'], ['PRINCIPAL', 'BURSAR'], true)) ? '' : 'hidden'; ?> p-5 rounded-xl border border-slate-200 bg-slate-50/50 flex flex-col justify-between">
                                 <div>
                                     <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">Section 9.3 • Authorised</span>
                                     <h3 class="font-heading font-bold text-sm text-ame-navy mt-2">Income, Expenditure & Levy Ledger</h3>
-                                    <p class="text-xs text-slate-600 mt-1">Audited financial statements, Standard Bank reconciliation, and school levy collection rates.</p>
+                                    <p class="text-xs text-slate-600 mt-1">Transaction details and totals for the selected school scope, term, and academic year.</p>
                                 </div>
-                                <button onclick="showToast('Exported Financial Audit Statement (XLSX).', 'success')" class="mt-4 w-full py-2 rounded-lg bg-ame-navy text-white text-xs font-semibold hover:bg-ame-navyHover transition">
-                                    <i class="fa-solid fa-file-excel mr-1.5"></i> Export Financial Ledger
+                                <button type="button" onclick="downloadInstitutionFinancialLedger()" class="mt-4 w-full py-2 rounded-lg bg-ame-navy text-white text-xs font-semibold hover:bg-ame-navyHover transition">
+                                    <i class="fa-solid fa-file-excel mr-1.5"></i> Export Financial Ledger (.xlsx)
                                 </button>
                             </div>
                         </div>
                     </div>
+                    <?php if ($currentUser['is_admin'] || $currentUser['role_code'] === 'PRINCIPAL'): ?>
+                        <div data-report-panel="termly-school-reports" class="hidden rounded-xl border border-emerald-200 bg-white p-5 shadow-card">
+                            <div class="flex flex-wrap items-end justify-between gap-3">
+                                <div>
+                                    <h3 class="font-heading text-base font-bold text-ame-navy">Termly School Report</h3>
+                                    <p class="mt-1 max-w-3xl text-xs text-slate-600">Principals prepare a structured school narrative for AME review. Use the sections that apply to your school; supporting School Report documents can be attached after saving a draft.</p>
+                                </div>
+                                <div class="flex flex-wrap items-end gap-2">
+                                    <label class="text-xs font-semibold text-slate-700">Year
+                                        <input id="school-term-report-filter-year" type="number" min="2000" max="2100" value="<?php echo (int) date('Y'); ?>" class="mt-1 block w-24 rounded-md border border-slate-300 px-3 py-2 text-xs">
+                                    </label>
+                                    <label class="text-xs font-semibold text-slate-700">Term
+                                        <select id="school-term-report-filter-term" class="mt-1 block rounded-md border border-slate-300 bg-white px-3 py-2 text-xs"><option value="0">All terms</option><option value="1">Term 1</option><option value="2">Term 2</option><option value="3">Term 3</option></select>
+                                    </label>
+                                    <?php if ($currentUser['is_admin']): ?>
+                                        <label class="text-xs font-semibold text-slate-700">School
+                                            <select id="school-term-report-filter-school" class="mt-1 block rounded-md border border-slate-300 bg-white px-3 py-2 text-xs"><option value="ALL">All schools</option><?php foreach ($managedSchools as $managedSchool): ?><option value="<?php echo htmlspecialchars($managedSchool['code'], ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($managedSchool['name'], ENT_QUOTES, 'UTF-8'); ?></option><?php endforeach; ?></select>
+                                        </label>
+                                    <?php endif; ?>
+                                    <button type="button" onclick="loadSchoolTermReports()" class="rounded-md bg-ame-green px-3 py-2 text-xs font-semibold text-white">Refresh reports</button>
+                                </div>
+                            </div>
+                            <?php if ($currentUser['role_code'] === 'PRINCIPAL'): ?>
+                                <form id="school-term-report-form" onsubmit="saveSchoolTermReport(event, false)" class="mt-5 border-t border-slate-100 pt-4">
+                                    <input type="hidden" name="report_id" value="">
+                                    <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+                                        <h4 id="school-term-report-form-title" class="text-sm font-bold text-ame-navy">Start a report</h4>
+                                        <button type="button" onclick="resetSchoolTermReportForm()" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700">New report</button>
+                                    </div>
+                                    <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                                        <label class="text-xs font-semibold text-slate-700">Academic year<input name="year" type="number" min="2000" max="2100" value="<?php echo (int) date('Y'); ?>" required class="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2"></label>
+                                        <label class="text-xs font-semibold text-slate-700">Term<select name="term" required class="mt-1 block w-full rounded-md border border-slate-300 bg-white px-3 py-2"><option value="1">Term 1</option><option value="2">Term 2</option><option value="3">Term 3</option></select></label>
+                                        <label class="text-xs font-semibold text-slate-700">Learners (optional)<input name="enrolled_learners" type="number" min="0" max="5000" class="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2"></label>
+                                        <label class="text-xs font-semibold text-slate-700">Teaching staff (optional)<input name="teaching_staff" type="number" min="0" max="5000" class="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2"></label>
+                                        <label class="text-xs font-semibold text-slate-700">Non-teaching staff (optional)<input name="non_teaching_staff" type="number" min="0" max="5000" class="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2"></label>
+                                    </div>
+                                    <div class="mt-3 grid gap-3 md:grid-cols-2">
+                                        <label class="text-xs font-semibold text-slate-700">Achievements<textarea name="achievements" rows="3" maxlength="5000" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" placeholder="Academic, co-curricular, school, or community achievements"></textarea></label>
+                                        <label class="text-xs font-semibold text-slate-700">Academic progress<textarea name="academic_update" rows="3" maxlength="5000" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" placeholder="Progress, assessment highlights, and areas needing support"></textarea></label>
+                                        <label class="text-xs font-semibold text-slate-700">Spirituality and community<textarea name="spirituality_community_update" rows="3" maxlength="5000" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></textarea></label>
+                                        <label class="text-xs font-semibold text-slate-700">Food security and learner wellbeing<textarea name="food_security_update" rows="3" maxlength="5000" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></textarea></label>
+                                        <label class="text-xs font-semibold text-slate-700">Infrastructure and resources<textarea name="infrastructure_update" rows="3" maxlength="5000" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></textarea></label>
+                                        <label class="text-xs font-semibold text-slate-700">Staff developments<textarea name="staff_developments" rows="3" maxlength="5000" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></textarea></label>
+                                        <label class="text-xs font-semibold text-slate-700">Challenges<textarea name="challenges" rows="3" maxlength="5000" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></textarea></label>
+                                        <label class="text-xs font-semibold text-slate-700">Support requested<textarea name="support_requested" rows="3" maxlength="5000" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></textarea></label>
+                                        <label class="text-xs font-semibold text-slate-700 md:col-span-2">Plans for next term<textarea name="next_term_plans" rows="3" maxlength="5000" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></textarea></label>
+                                    </div>
+                                    <div id="school-term-report-evidence-panel" class="mt-3 hidden rounded-lg border border-sky-200 bg-sky-50 p-3">
+                                        <label class="block text-xs font-semibold text-slate-700">Attach supporting School Report document
+                                            <input id="school-term-report-evidence-file" type="file" accept=".pdf,.docx,.jpg,.jpeg,.png,.webp,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png,image/webp" class="mt-1 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs">
+                                        </label>
+                                        <button type="button" onclick="attachSchoolTermReportEvidence()" class="mt-2 rounded-md border border-sky-300 bg-white px-3 py-2 text-xs font-semibold text-sky-900">Upload evidence</button>
+                                        <p id="school-term-report-evidence-status" class="mt-2 text-xs text-slate-600" aria-live="polite">Evidence is added to the private School Report document repository.</p>
+                                        <ul id="school-term-report-evidence-list" class="mt-2 list-inside list-disc text-xs text-slate-700"></ul>
+                                    </div>
+                                    <p id="school-term-report-status" class="mt-3 text-xs text-slate-600" aria-live="polite"></p>
+                                    <div class="mt-3 flex flex-wrap gap-2">
+                                        <button type="button" onclick="saveSchoolTermReport(event, false)" class="rounded-md border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700">Save draft</button>
+                                        <button type="button" onclick="saveSchoolTermReport(event, true)" class="rounded-md bg-ame-green px-4 py-2 text-xs font-semibold text-white">Submit for AME review</button>
+                                    </div>
+                                </form>
+                            <?php endif; ?>
+                            <div class="mt-5 border-t border-slate-100 pt-4">
+                                <h4 class="text-sm font-bold text-ame-navy"><?php echo $currentUser['is_admin'] ? 'Reports awaiting review and school history' : 'Submitted reports and review history'; ?></h4>
+                                <div id="school-term-reports-list" class="mt-3 space-y-3" aria-live="polite"><p class="rounded-lg bg-slate-50 p-4 text-xs text-slate-500">Load termly reports to view their status.</p></div>
+                            </div>
+                        </div>
+                    <?php endif; ?>
                     <?php if ($currentUser['is_admin'] || in_array($currentUser['role_code'], ['PRINCIPAL', 'BURSAR'], true)): ?>
-                        <div class="rounded-xl border border-slate-200 bg-white p-5 shadow-card">
+                        <div data-report-panel="financial-activity" class="hidden rounded-xl border border-slate-200 bg-white p-5 shadow-card">
                             <div class="flex flex-wrap items-end justify-between gap-3">
                                 <div>
                                     <h3 class="font-heading text-base font-bold text-ame-navy">Money In & Out</h3>
@@ -2064,7 +2455,7 @@ $csrfToken = ame_csrf_token();
                         </div>
                     <?php endif; ?>
                     <?php if ($currentUser['is_admin'] || $currentUser['role_code'] === 'PRINCIPAL'): ?>
-                        <div class="rounded-xl border border-slate-200 bg-white p-5 shadow-card">
+                        <div data-report-panel="comprehensive-overview" class="hidden rounded-xl border border-slate-200 bg-white p-5 shadow-card">
                             <div class="flex flex-wrap items-end justify-between gap-3">
                                 <div class="max-w-2xl">
                                     <h3 class="font-heading text-base font-bold text-ame-navy">Comprehensive School Overview</h3>
@@ -2088,7 +2479,7 @@ $csrfToken = ame_csrf_token();
                                         <select id="overview-term" class="mt-1 block rounded-md border border-slate-300 bg-white px-3 py-2 text-xs"><option value="1">Term 1</option><option value="2">Term 2</option><option value="3">Term 3</option></select>
                                     </label>
                                     <button type="button" onclick="loadSchoolOverview()" class="rounded-md bg-ame-green px-4 py-2 text-xs font-semibold text-white hover:bg-ame-greenHover">Generate report</button>
-                                    <button type="button" onclick="printSchoolOverview()" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700">Print / Save PDF</button>
+                                    <button type="button" onclick="downloadSchoolOverviewPdf()" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700">Download PDF</button>
                                 </div>
                             </div>
                             <div id="school-overview-result" class="mt-4" aria-live="polite">
@@ -2097,7 +2488,8 @@ $csrfToken = ame_csrf_token();
                         </div>
                     <?php endif; ?>
                     <?php if (in_array($currentUser['role_code'], ['PRINCIPAL', 'SECRETARY'], true)): ?>
-                        <div class="rounded-xl border border-slate-200 bg-white shadow-card overflow-hidden">
+                        <div data-report-panel="class-assessments" class="hidden rounded-xl border border-slate-200 bg-white shadow-card overflow-hidden">
+                            <div data-report-school-letterhead class="px-5 pt-4"></div>
                             <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
                                 <div><h3 class="font-heading text-sm font-bold text-ame-navy">Class lists and assessment marks</h3><p class="mt-1 text-xs text-slate-500">Each student appears once. Select a student to expand their assessment history.</p></div>
                                 <?php if ($currentUser['is_admin']): ?><select id="hierarchy-class-school" onchange="loadHierarchyClassData()" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs"><option value="ALL">All schools</option><?php foreach ($managedSchools as $managedSchool): ?><option value="<?php echo (int) $managedSchool['id']; ?>"><?php echo htmlspecialchars($managedSchool['name'], ENT_QUOTES, 'UTF-8'); ?></option><?php endforeach; ?></select><?php endif; ?>
@@ -2106,7 +2498,8 @@ $csrfToken = ame_csrf_token();
                         </div>
                     <?php endif; ?>
                     <?php if ($currentUser['is_admin'] || in_array($currentUser['role_code'], ['PRINCIPAL', 'SECRETARY'], true)): ?>
-                        <div class="rounded-xl border border-slate-200 bg-white p-5 shadow-card">
+                        <div data-report-panel="principal-command-center" class="hidden rounded-xl border border-slate-200 bg-white p-5 shadow-card">
+                            <div data-report-school-letterhead></div>
                             <div class="flex flex-wrap items-center justify-between gap-3">
                                 <div><h3 class="font-heading text-sm font-bold text-ame-navy">Principal command center</h3><p class="mt-1 text-xs text-slate-500">Live academic submissions and missing work for the selected term.</p></div>
                                 <button type="button" onclick="loadPrincipalCommandCenter()" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700">Refresh status</button>
@@ -2119,7 +2512,8 @@ $csrfToken = ame_csrf_token();
                             </div>
                         </div>
                     <?php endif; ?>
-                    <div class="rounded-xl border border-slate-200 bg-white shadow-card overflow-hidden">
+                    <?php if (in_array($currentUser['role_code'], ['SYSTEM_ADMIN', 'PRINCIPAL', 'SECRETARY'], true)): ?>
+                    <div data-report-panel="student-report-cards" class="hidden rounded-xl border border-slate-200 bg-white shadow-card overflow-hidden">
                         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
                             <div><h3 class="font-heading text-sm font-bold text-ame-navy">Term report cards and promotion register</h3><p class="mt-1 text-xs text-slate-500">Subject averages, class rank, descriptors, and principal approval.</p></div>
                             <div class="flex flex-wrap items-center gap-2">
@@ -2130,7 +2524,7 @@ $csrfToken = ame_csrf_token();
                                 <?php if (in_array($currentUser['role_code'], ['SYSTEM_ADMIN', 'PRINCIPAL'], true)): ?><button type="button" onclick="approveAllReportCards()" class="rounded-md bg-ame-green px-3 py-2 text-xs font-semibold text-white">Approve class cards</button><?php endif; ?>
                             </div>
                         </div>
-                        <div class="overflow-x-auto"><table class="w-full text-left text-xs"><thead class="bg-slate-50 text-[11px] uppercase text-slate-500"><tr><th class="px-4 py-3">Student</th><th class="px-4 py-3">Class</th><th class="px-4 py-3 text-right">Average</th><th class="px-4 py-3 text-right">Rank</th><th class="px-4 py-3">Grade</th><th class="px-4 py-3">Promotion</th><?php if (!$currentUser['is_admin']): ?><th class="px-4 py-3 text-right">Action</th><?php endif; ?></tr></thead><tbody id="report-cards-body" class="divide-y divide-slate-100"><tr><td colspan="<?php echo $currentUser['is_admin'] ? '6' : '7'; ?>" class="px-4 py-4 text-slate-500">Select a term and load report cards.</td></tr></tbody></table></div>
+                        <div class="overflow-x-auto"><table class="w-full text-left text-xs"><thead class="bg-slate-50 text-[11px] uppercase text-slate-500"><tr><th class="px-4 py-3">Student</th><th class="px-4 py-3">Class</th><th class="px-4 py-3 text-right">Average</th><th class="px-4 py-3 text-right">Rank</th><th class="px-4 py-3">Grade</th><th class="px-4 py-3">Promotion</th><?php if (in_array($currentUser['role_code'], ['PRINCIPAL', 'SECRETARY'], true)): ?><th class="px-4 py-3 text-right">Action</th><?php endif; ?></tr></thead><tbody id="report-cards-body" class="divide-y divide-slate-100"><tr><td colspan="<?php echo in_array($currentUser['role_code'], ['PRINCIPAL', 'SECRETARY'], true) ? '7' : '6'; ?>" class="px-4 py-4 text-slate-500">Select a term and load report cards.</td></tr></tbody></table></div>
                     </div>
                 </section>
 
@@ -2159,6 +2553,10 @@ $csrfToken = ame_csrf_token();
                             <label class="text-xs font-semibold text-slate-700">Expiry date (optional)<input name="expires_on" type="date" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></label>
                             <label class="text-xs font-semibold text-slate-700 sm:col-span-2 lg:col-span-1">PDF, Word document, or image (max 10 MB)<input id="document-upload-file" name="document" type="file" accept=".pdf,.docx,.jpg,.jpeg,.png,.webp,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png,image/webp" required onchange="prepareDocumentFile(event)" class="mt-1 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs"></label>
                         </div>
+                        <aside class="mt-3 flex gap-2 rounded-lg border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900">
+                            <i class="fa-solid fa-circle-info mt-0.5 shrink-0 text-sky-600" aria-hidden="true"></i>
+                            <p><strong>For the clearest records, a scanned soft copy is preferred over a camera capture.</strong> If you need to photograph a document, please make sure it is well lit, in focus, and fully in frame. Thank you for helping us keep school records easy to read.</p>
+                        </aside>
                         <p id="document-upload-file-status" class="mt-2 text-[11px] text-slate-500" aria-live="polite">PDFs and Word documents are stored unchanged; images are optimized while preserving their format.</p>
                         <div class="mt-3 flex flex-wrap items-center gap-3">
                             <button type="submit" class="rounded-md bg-ame-green px-4 py-2 text-xs font-bold text-white">Save to Repository</button>
@@ -2213,6 +2611,7 @@ $csrfToken = ame_csrf_token();
                             </table>
                         </div>
                     </div>
+                    <?php endif; ?>
                 </section>
 
                 <?php if ($currentUser['is_admin'] || $currentUser['role_code'] === 'PRINCIPAL'): ?>
@@ -2392,8 +2791,47 @@ $csrfToken = ame_csrf_token();
                                 <button type="button" onclick="saveClassAttendance()" class="rounded-md bg-ame-green px-4 py-2 text-xs font-bold text-white">Save attendance</button>
                                 <span id="class-attendance-status" class="text-xs text-slate-600" aria-live="polite"></span>
                             </div>
+                            <?php if ($currentUser['role_code'] === 'TEACHER'): ?>
+                            <div class="mt-3 rounded-lg border border-amber-200 bg-amber-50/70 p-3">
+                                <div class="mb-2 flex flex-wrap items-end gap-2 pl-5">
+                                    <label class="text-[11px] font-semibold text-amber-950">Browser/device label
+                                        <input id="offline-attendance-device-label" maxlength="120" placeholder="School asset tag or device name" required class="mt-1 block rounded-md border border-amber-300 bg-white px-2 py-1 text-xs">
+                                    </label>
+                                    <button id="offline-attendance-device-request" type="button" onclick="requestOfflineAttendanceDeviceApproval()" class="rounded border border-amber-400 bg-white px-2.5 py-1.5 text-[10px] font-bold text-amber-950">Request device approval</button>
+                                    <button id="offline-attendance-device-refresh" type="button" onclick="refreshOfflineAttendanceDeviceStatus()" class="rounded border border-amber-400 bg-white px-2.5 py-1.5 text-[10px] font-bold text-amber-950">Check approval</button>
+                                    <span id="offline-attendance-device-status" class="text-[11px] text-amber-900" aria-live="polite">Checking device approval…</span>
+                                </div>
+                                <label class="flex items-start gap-2 text-xs font-semibold text-amber-950">
+                                    <input id="offline-attendance-enabled" type="checkbox" disabled onchange="toggleOfflineAttendance()" class="mt-0.5">
+                                    <span>Enable offline attendance on this approved school device</span>
+                                </label>
+                                <p class="mt-1 pl-5 text-[11px] text-amber-900">A principal or AME administrator must approve this browser before offline capture is enabled. Pending entries are encrypted in this browser, scoped to your account and school, removed after sync, and expire after seven days. A different account signing in clears local attendance data.</p>
+                                <div class="mt-2 flex flex-wrap items-center gap-3 pl-5">
+                                    <button id="offline-attendance-sync" type="button" onclick="syncQueuedAttendance()" class="hidden rounded border border-amber-400 bg-white px-2.5 py-1.5 text-[10px] font-bold text-amber-950">Sync pending entries</button>
+                                    <button id="offline-attendance-clear-conflicts" type="button" onclick="clearOfflineAttendanceConflicts()" class="hidden rounded border border-rose-300 bg-white px-2.5 py-1.5 text-[10px] font-bold text-rose-800">Clear reviewed conflicts</button>
+                                    <span id="offline-attendance-status" class="text-[11px] text-amber-900" aria-live="polite">Offline capture is disabled on this device.</span>
+                                </div>
+                            </div>
+                            <?php endif; ?>
                             <div class="mt-3 overflow-x-auto"><table class="w-full text-left text-xs"><thead class="bg-slate-50 text-[11px] uppercase text-slate-500"><tr><th class="px-3 py-2">Student</th><th class="px-3 py-2">Status</th><th class="px-3 py-2">Note</th></tr></thead><tbody id="class-attendance-body" class="divide-y divide-slate-100"><tr><td colspan="3" class="px-3 py-3 text-slate-500">Select a class and attendance date.</td></tr></tbody></table></div>
                         </div>
+                        <?php if ($currentUser['is_admin'] || $currentUser['role_code'] === 'PRINCIPAL'): ?>
+                            <div class="rounded-xl border border-slate-200 bg-white p-5 shadow-card">
+                                <div class="flex flex-wrap items-center justify-between gap-3">
+                                    <div>
+                                        <h3 class="font-heading text-sm font-bold text-ame-navy">Offline attendance device approvals</h3>
+                                        <p class="mt-1 text-xs text-slate-600">Approve or revoke browser enrollments. This is an application allowlist, not external MDM attestation.</p>
+                                    </div>
+                                    <button type="button" onclick="loadManagedAttendanceDevices()" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700">Refresh devices</button>
+                                </div>
+                                <div class="mt-3 overflow-x-auto">
+                                    <table class="w-full min-w-[700px] text-left text-xs">
+                                        <thead class="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500"><tr><?php if ($currentUser['is_admin']): ?><th class="px-3 py-2">School</th><?php endif; ?><th class="px-3 py-2">Device label</th><th class="px-3 py-2">Requested by</th><th class="px-3 py-2">Status</th><th class="px-3 py-2">Last sync</th><th class="px-3 py-2">Action</th></tr></thead>
+                                        <tbody id="managed-attendance-devices-body" class="divide-y divide-slate-100"><tr><td colspan="<?php echo $currentUser['is_admin'] ? '6' : '5'; ?>" class="px-3 py-4 text-slate-500">Loading device enrollments…</td></tr></tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        <?php endif; ?>
                     </section>
                 <?php endif; ?>
 
@@ -2548,8 +2986,18 @@ $csrfToken = ame_csrf_token();
             'canManageStudents' => (bool) in_array($currentUser['role_code'], ['PRINCIPAL', 'SECRETARY'], true),
         ], JSON_UNESCAPED_SLASHES); ?>;
         const DATABASE_SCHOOLS = <?php echo json_encode(array_map(static function (array $school): array {
-            return ['id' => (int) $school['id'], 'code' => $school['code'], 'name' => $school['name']];
-        }, $managedSchools), JSON_UNESCAPED_SLASHES); ?>;
+            $emblemAsset = ame_school_emblem_asset((string) $school['code']);
+            return [
+                'id' => (int) $school['id'],
+                'code' => $school['code'],
+                'name' => $school['name'],
+                'postalAddress' => $school['postal_address'],
+                'phone' => $school['phone'],
+                'email' => $school['email'],
+                'faxCellPhone' => $school['fax_cell_phone'],
+                'emblemUrl' => $emblemAsset !== null ? ame_app_url($emblemAsset) : null,
+            ];
+        }, $reportSchools), JSON_UNESCAPED_SLASHES); ?>;
         const CSRF_TOKEN = <?php echo json_encode($csrfToken); ?>;
         const normalizeRoleCode = (roleCode = '') => {
             const normalized = String(roleCode || '').trim().toUpperCase();
@@ -2576,6 +3024,142 @@ $csrfToken = ame_csrf_token();
         let ACTIVE_TEACHER_SUBJECT = <?php echo json_encode($teacherProfile['subject'] ?? '', JSON_UNESCAPED_UNICODE); ?>;
         let TEACHER_ADDITIONAL_SUBJECTS = <?php echo json_encode(is_array(json_decode($teacherProfile['additional_subjects'] ?? '[]', true)) ? json_decode($teacherProfile['additional_subjects'] ?? '[]', true) : [], JSON_UNESCAPED_UNICODE); ?>;
         let TEACHER_SUBJECTS = <?php echo json_encode(array_values(array_unique(array_filter(array_merge([$teacherProfile['subject'] ?? ''], is_array(json_decode($teacherProfile['additional_subjects'] ?? '[]', true)) ? json_decode($teacherProfile['additional_subjects'] ?? '[]', true) : []))))); ?>;
+        let ACTION_REMINDER_REQUEST_ID = 0;
+
+        function closeActionReminders() {
+            const panel = document.getElementById('action-reminders-panel');
+            const button = document.getElementById('action-reminders-toggle');
+            if (!panel || !button) return;
+            panel.classList.add('hidden');
+            button.setAttribute('aria-expanded', 'false');
+        }
+
+        function toggleActionReminders() {
+            const panel = document.getElementById('action-reminders-panel');
+            const button = document.getElementById('action-reminders-toggle');
+            if (!panel || !button) return;
+            const opening = panel.classList.contains('hidden');
+            panel.classList.toggle('hidden', !opening);
+            button.setAttribute('aria-expanded', String(opening));
+            if (opening) loadActionReminders();
+        }
+
+        function renderActionReminders(result) {
+            const list = document.getElementById('action-reminders-list');
+            if (!list) return;
+            const items = Array.isArray(result.items) ? result.items : [];
+            if (!items.length) {
+                list.innerHTML = '<p class="px-2 py-4 text-center text-xs text-slate-500">You are all caught up.</p>';
+                return;
+            }
+
+            const allowedTargets = new Set(['issues', 'support', 'reports', 'guardian']);
+            list.innerHTML = items.map(item => {
+                const target = allowedTargets.has(item.target) ? item.target : '';
+                const highPriority = item.severity === 'high';
+                const cardStyle = highPriority ? 'border-rose-200 bg-rose-50/60' : 'border-slate-200 bg-white';
+                const school = item.school_name
+                    ? `<p class="mt-1 text-[10px] text-slate-500">${escapeHTML(item.school_name)}</p>`
+                    : '';
+                const action = target
+                    ? `<button type="button" onclick="openActionReminder('${target}')" class="mt-2 text-[11px] font-bold text-ame-green hover:underline">${escapeHTML(item.action_label || 'Open')} <span aria-hidden="true">→</span></button>`
+                    : '';
+                return `<article class="mb-2 rounded-lg border ${cardStyle} p-3 last:mb-0">
+                    <div class="flex items-start justify-between gap-2">
+                        <p class="text-xs font-semibold text-slate-800">${escapeHTML(item.title || 'Action required')}</p>
+                        ${highPriority ? '<span class="shrink-0 rounded-full bg-rose-100 px-2 py-0.5 text-[9px] font-bold uppercase text-rose-700">Urgent</span>' : ''}
+                    </div>
+                    <p class="mt-1 text-[11px] text-slate-600">${escapeHTML(item.detail || '')}</p>
+                    ${school}
+                    ${action}
+                </article>`;
+            }).join('') + (result.has_more ? '<p class="px-2 pt-2 text-[10px] text-slate-500">More items are available in the linked sections.</p>' : '');
+        }
+
+        async function loadActionReminders() {
+            const list = document.getElementById('action-reminders-list');
+            const badge = document.getElementById('action-reminders-count');
+            const button = document.getElementById('action-reminders-toggle');
+            if (!list || !badge || !button) return;
+            const requestId = ++ACTION_REMINDER_REQUEST_ID;
+            list.innerHTML = '<p class="px-2 py-4 text-xs text-slate-500">Refreshing action reminders…</p>';
+            try {
+                const response = await fetch(appUrl('api/action-reminders.php'), {
+                    credentials: 'same-origin',
+                    cache: 'no-store'
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'Action reminders could not be loaded.');
+                const count = Number(result.total_count);
+                if (!Number.isSafeInteger(count) || count < 0 || !Array.isArray(result.items)) {
+                    throw new Error('Action reminders returned an invalid response.');
+                }
+                if (requestId !== ACTION_REMINDER_REQUEST_ID) return;
+                badge.textContent = count > 99 ? '99+' : String(count);
+                badge.classList.toggle('hidden', count === 0);
+                button.title = count ? `${count} open action reminder${count === 1 ? '' : 's'}` : 'No open action reminders';
+                renderActionReminders(result);
+            } catch (error) {
+                if (requestId !== ACTION_REMINDER_REQUEST_ID) return;
+                const message = error instanceof Error ? error.message : 'Action reminders could not be loaded.';
+                badge.textContent = '!';
+                badge.classList.remove('hidden');
+                button.title = message;
+                list.innerHTML = `<p class="rounded-md border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">${escapeHTML(message)}</p>`;
+            }
+        }
+
+        function openActionReminder(target) {
+            closeActionReminders();
+            if (target === 'issues') {
+                switchTab('school-issues');
+                return;
+            }
+            if (target === 'support') {
+                switchTab('dashboard');
+                document.getElementById('early-warning-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                return;
+            }
+            if (target === 'reports') {
+                switchTab('reports');
+                const option = document.querySelector('[data-report-section-option][value="termly-school-reports"]');
+                if (option && !option.checked) {
+                    option.checked = true;
+                    toggleReportPanel(option);
+                }
+                document.querySelector('[data-report-panel="termly-school-reports"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                return;
+            }
+            if (target === 'guardian') {
+                window.location.href = appUrl('guardian-management.php');
+            }
+        }
+
+        async function loadGuardianMessageCount() {
+            const badge = document.getElementById('guardian-message-count');
+            if (!badge) return;
+            try {
+                const response = await fetch(appUrl('api/guardian-management.php?action=message_count'), {
+                    credentials: 'same-origin',
+                    cache: 'no-store'
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'Guardian message count could not be loaded.');
+                const count = Number(result.message_count);
+                if (!Number.isSafeInteger(count) || count < 0) throw new Error('Guardian message count returned an invalid value.');
+                badge.textContent = count > 99 ? '99+' : String(count);
+                badge.classList.toggle('hidden', count === 0);
+                badge.title = count
+                    ? `${count} guardian message${count === 1 ? '' : 's'} awaiting a school reply`
+                    : 'No guardian messages awaiting a school reply';
+                badge.setAttribute('aria-label', badge.title);
+            } catch (error) {
+                badge.textContent = '!';
+                badge.classList.remove('hidden');
+                badge.title = error.message || 'Guardian message count could not be refreshed.';
+                badge.setAttribute('aria-label', badge.title);
+            }
+        }
 
         // 3. INITIALIZE ON LOAD
         window.onload = function () {
@@ -2587,6 +3171,24 @@ $csrfToken = ame_csrf_token();
             toggleFinancePeriodInputs();
             loadFinanceReport();
             if (CURRENT_USER.roleCode === 'BURSAR') loadBursarReceiptHistory();
+            loadGuardianMessageCount();
+            loadActionReminders();
+            window.setInterval(() => {
+                if (document.visibilityState === 'visible') loadGuardianMessageCount();
+            }, 30000);
+            window.setInterval(() => {
+                if (document.visibilityState === 'visible') loadActionReminders();
+            }, 300000);
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible') loadGuardianMessageCount();
+            });
+            document.addEventListener('click', event => {
+                const root = document.getElementById('action-reminders-root');
+                if (root && !root.contains(event.target)) closeActionReminders();
+            });
+            document.addEventListener('keydown', event => {
+                if (event.key === 'Escape') closeActionReminders();
+            });
             loadDocumentsRepository();
             loadStudentsData();
             loadStaffData();
@@ -2600,7 +3202,12 @@ $csrfToken = ame_csrf_token();
             if (CURRENT_USER.canManageUsers) loadManagedUsers();
             if (CURRENT_USER.roleCode === 'TEACHER') {
                 addStudentMarkRow();
+                initializeOfflineAttendance().catch(error => {
+                    const status = document.getElementById('offline-attendance-status');
+                    if (status) status.textContent = error.message || 'Offline attendance could not be initialized.';
+                });
             }
+            if (CURRENT_USER.isAdmin || CURRENT_USER.roleCode === 'PRINCIPAL') loadManagedAttendanceDevices();
             updateLocationEditorVisibility();
             loadSelectedSchoolLocation();
             if (window.location.hash === '#users' && CURRENT_USER.canManageUsers) switchTab('users');
@@ -2847,11 +3454,11 @@ $csrfToken = ame_csrf_token();
             const isSuperAdmin = currentRole === 'system_admin';
 
             const roleTabs = {
-                system_admin: ['dashboard', 'gis', 'schools', 'students', 'staff', 'finance', 'meetings', 'infrastructure', 'discipline', 'timetable', 'reports', 'documents', 'audit', 'users'],
-                principal: ['dashboard', 'gis', 'schools', 'students', 'staff', 'finance', 'meetings', 'infrastructure', 'discipline', 'timetable', 'reports', 'documents', 'audit', 'users'],
-                bursar: ['dashboard', 'finance', 'reports', 'documents'],
-                secretary: ['dashboard', 'schools', 'students', 'meetings', 'staff', 'reports', 'documents'],
-                teacher: ['dashboard', 'my-class', 'class-list', 'attendance', 'discipline', 'timetable', 'meetings', 'documents']
+                system_admin: ['dashboard', 'gis', 'schools', 'students', 'staff', 'finance', 'meetings', 'infrastructure', 'school-issues', 'discipline', 'timetable', 'reports', 'documents', 'audit', 'users'],
+                principal: ['dashboard', 'gis', 'schools', 'students', 'staff', 'finance', 'meetings', 'infrastructure', 'school-issues', 'discipline', 'timetable', 'reports', 'documents', 'audit', 'users'],
+                bursar: ['dashboard', 'finance', 'reports', 'documents', 'school-issues'],
+                secretary: ['dashboard', 'schools', 'students', 'meetings', 'staff', 'reports', 'documents', 'school-issues'],
+                teacher: ['dashboard', 'my-class', 'class-list', 'attendance', 'discipline', 'timetable', 'meetings', 'documents', 'school-issues']
             };
             const allowedTabs = roleTabs[currentRole] || ['dashboard'];
             updateAdminNavSelections();
@@ -3013,6 +3620,699 @@ $csrfToken = ame_csrf_token();
         let classRosterRequestId = 0;
         let studentHistoryRequestId = 0;
         let attendanceClassRequestId = 0;
+        const OFFLINE_ATTENDANCE_DB_NAME = 'ame-managed-attendance-v1';
+        const OFFLINE_ATTENDANCE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+        let offlineAttendanceDbPromise = null;
+
+        function offlineAttendanceScope() {
+            return `${CURRENT_USER.id}:${CURRENT_USER.schoolId || 0}`;
+        }
+
+        function offlineAttendanceSettingKey() {
+            return `ame_offline_attendance_enabled:${offlineAttendanceScope()}`;
+        }
+
+        function offlineAttendanceEnabled() {
+            return localStorage.getItem(offlineAttendanceSettingKey()) === 'true';
+        }
+
+        function idbRequest(request) {
+            return new Promise((resolve, reject) => {
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = () => reject(request.error || new Error('Local attendance storage could not be accessed.'));
+            });
+        }
+
+        async function deleteOfflineAttendanceDatabase() {
+            offlineAttendanceDbPromise = null;
+            await new Promise((resolve, reject) => {
+                const request = indexedDB.deleteDatabase(OFFLINE_ATTENDANCE_DB_NAME);
+                request.onsuccess = () => resolve();
+                request.onerror = () => reject(request.error || new Error('Previous account data could not be cleared from this device.'));
+                request.onblocked = () => reject(new Error('Close other AME tabs before changing the offline attendance account.'));
+            });
+        }
+
+        async function openOfflineAttendanceDatabase() {
+            if (!window.indexedDB || !window.crypto?.subtle) {
+                throw new Error('This browser does not support encrypted offline attendance storage.');
+            }
+            if (!offlineAttendanceDbPromise) {
+                offlineAttendanceDbPromise = new Promise((resolve, reject) => {
+                    const request = indexedDB.open(OFFLINE_ATTENDANCE_DB_NAME, 2);
+                    let failed = false;
+                    request.onupgradeneeded = () => {
+                        const db = request.result;
+                        if (!db.objectStoreNames.contains('records')) db.createObjectStore('records', { keyPath: 'id' });
+                        if (!db.objectStoreNames.contains('keys')) db.createObjectStore('keys', { keyPath: 'scope' });
+                        if (!db.objectStoreNames.contains('device_credentials')) db.createObjectStore('device_credentials', { keyPath: 'scope' });
+                    };
+                    request.onsuccess = () => {
+                        if (failed) {
+                            request.result.close();
+                            return;
+                        }
+                        resolve(request.result);
+                    };
+                    request.onerror = () => {
+                        failed = true;
+                        offlineAttendanceDbPromise = null;
+                        reject(request.error || new Error('Encrypted attendance storage could not be opened.'));
+                    };
+                    request.onblocked = () => {
+                        failed = true;
+                        offlineAttendanceDbPromise = null;
+                        reject(new Error('Close other AME tabs before enabling managed-device enrollment.'));
+                    };
+                });
+            }
+            return offlineAttendanceDbPromise;
+        }
+
+        async function getOfflineAttendanceKey(db, scope) {
+            const read = db.transaction('keys', 'readonly');
+            const existing = await idbRequest(read.objectStore('keys').get(scope));
+            if (existing?.key) return existing.key;
+            const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+            const write = db.transaction('keys', 'readwrite');
+            write.objectStore('keys').put({ scope, key });
+            await new Promise((resolve, reject) => {
+                write.oncomplete = resolve;
+                write.onerror = () => reject(write.error || new Error('The local encryption key could not be stored.'));
+                write.onabort = () => reject(write.error || new Error('The local encryption key could not be stored.'));
+            });
+            return key;
+        }
+
+        async function encryptOfflineAttendance(db, record) {
+            const key = await getOfflineAttendanceKey(db, record.scope);
+            const iv = crypto.getRandomValues(new Uint8Array(12));
+            const encoded = new TextEncoder().encode(JSON.stringify(record.payload));
+            const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoded);
+            return {
+                id: record.id,
+                scope: record.scope,
+                kind: record.kind,
+                context_key: record.context_key || '',
+                iv: Array.from(iv),
+                ciphertext: Array.from(new Uint8Array(ciphertext)),
+                expires_at: record.expires_at || Date.now() + OFFLINE_ATTENDANCE_TTL_MS,
+                conflict: Boolean(record.conflict)
+            };
+        }
+
+        async function decryptOfflineAttendance(db, record) {
+            const key = await getOfflineAttendanceKey(db, record.scope);
+            const plaintext = await crypto.subtle.decrypt(
+                { name: 'AES-GCM', iv: new Uint8Array(record.iv) },
+                key,
+                new Uint8Array(record.ciphertext)
+            );
+            return JSON.parse(new TextDecoder().decode(plaintext));
+        }
+
+        async function getOfflineAttendanceDeviceCredential(createIfMissing = false, forceNew = false) {
+            const db = await openOfflineAttendanceDatabase();
+            const scope = offlineAttendanceScope();
+            if (!forceNew) {
+                const stored = await idbRequest(db.transaction('device_credentials', 'readonly')
+                    .objectStore('device_credentials').get(scope));
+                if (stored) return await decryptOfflineAttendance(db, stored);
+            }
+            if (!createIfMissing && !forceNew) return null;
+            const tokenBytes = crypto.getRandomValues(new Uint8Array(32));
+            const credential = {
+                device_id: createOfflineRequestId(),
+                device_token: Array.from(tokenBytes, byte => byte.toString(16).padStart(2, '0')).join(''),
+                status: 'not_registered',
+                approved_until: 0
+            };
+            const encrypted = await encryptOfflineAttendance(db, {
+                id: scope,
+                scope,
+                kind: 'device',
+                payload: credential,
+                expires_at: Number.MAX_SAFE_INTEGER
+            });
+            const transaction = db.transaction('device_credentials', 'readwrite');
+            transaction.objectStore('device_credentials').put(encrypted);
+            await new Promise((resolve, reject) => {
+                transaction.oncomplete = resolve;
+                transaction.onerror = () => reject(transaction.error || new Error('The device credential could not be stored securely.'));
+                transaction.onabort = () => reject(transaction.error || new Error('The device credential could not be stored securely.'));
+            });
+            return credential;
+        }
+
+        async function saveOfflineAttendanceDeviceCredential(credential) {
+            const db = await openOfflineAttendanceDatabase();
+            const scope = offlineAttendanceScope();
+            const encrypted = await encryptOfflineAttendance(db, {
+                id: scope,
+                scope,
+                kind: 'device',
+                payload: credential,
+                expires_at: Number.MAX_SAFE_INTEGER
+            });
+            const transaction = db.transaction('device_credentials', 'readwrite');
+            transaction.objectStore('device_credentials').put(encrypted);
+            await new Promise((resolve, reject) => {
+                transaction.oncomplete = resolve;
+                transaction.onerror = () => reject(transaction.error || new Error('The device approval status could not be stored securely.'));
+                transaction.onabort = () => reject(transaction.error || new Error('The device approval status could not be stored securely.'));
+            });
+        }
+
+        async function offlineAttendanceDeviceApproved() {
+            const credential = await getOfflineAttendanceDeviceCredential();
+            return Boolean(credential && Number(credential.approved_until) > Date.now());
+        }
+
+        async function saveOfflineAttendanceRecord(record) {
+            const db = await openOfflineAttendanceDatabase();
+            const encrypted = await encryptOfflineAttendance(db, record);
+            const transaction = db.transaction('records', 'readwrite');
+            transaction.objectStore('records').put(encrypted);
+            await new Promise((resolve, reject) => {
+                transaction.oncomplete = resolve;
+                transaction.onerror = () => reject(transaction.error || new Error('Attendance could not be saved to this device.'));
+                transaction.onabort = () => reject(transaction.error || new Error('Attendance could not be saved to this device.'));
+            });
+        }
+
+        async function getOfflineAttendanceRecords(kind) {
+            const db = await openOfflineAttendanceDatabase();
+            const records = await idbRequest(db.transaction('records', 'readonly').objectStore('records').getAll());
+            const scope = offlineAttendanceScope();
+            const matching = records.filter(record => record.scope === scope);
+            const now = Date.now();
+            const expired = matching.filter(record => Number(record.expires_at) <= now);
+            if (expired.length) {
+                const remove = db.transaction('records', 'readwrite');
+                expired.forEach(record => remove.objectStore('records').delete(record.id));
+                await new Promise((resolve, reject) => {
+                    remove.oncomplete = resolve;
+                    remove.onerror = () => reject(remove.error || new Error('Expired attendance data could not be removed.'));
+                    remove.onabort = () => reject(remove.error || new Error('Expired attendance data could not be removed.'));
+                });
+            }
+            const valid = matching.filter(record => Number(record.expires_at) > now && (!kind || record.kind === kind));
+            const hydrated = [];
+            for (const record of valid) {
+                hydrated.push({ record, payload: await decryptOfflineAttendance(db, record) });
+            }
+            return hydrated;
+        }
+
+        async function deleteOfflineAttendanceRecords(kind) {
+            const db = await openOfflineAttendanceDatabase();
+            const records = await idbRequest(db.transaction('records', 'readonly').objectStore('records').getAll());
+            const matching = records.filter(record => record.scope === offlineAttendanceScope() && (!kind || record.kind === kind));
+            const transaction = db.transaction('records', 'readwrite');
+            matching.forEach(record => transaction.objectStore('records').delete(record.id));
+            await new Promise((resolve, reject) => {
+                transaction.oncomplete = resolve;
+                transaction.onerror = () => reject(transaction.error || new Error('Pending attendance could not be cleared.'));
+                transaction.onabort = () => reject(transaction.error || new Error('Pending attendance could not be cleared.'));
+            });
+        }
+
+        async function offlineAttendanceDeviceApi(action, fields = {}, method = 'POST') {
+            let url = appUrl('api/offline-attendance-devices.php');
+            const options = { method };
+            if (method === 'GET') {
+                const params = new URLSearchParams({ action, ...fields });
+                url += `?${params}`;
+            } else {
+                const data = new FormData();
+                data.append('action', action);
+                Object.entries(fields).forEach(([key, value]) => data.append(key, String(value)));
+                options.headers = { 'X-CSRF-Token': CSRF_TOKEN };
+                options.body = data;
+            }
+            const response = await fetch(url, options);
+            const result = await response.json();
+            if (!response.ok || !result.success) throw new Error(result.message || 'Device enrollment could not be updated.');
+            return result;
+        }
+
+        function setOfflineAttendanceDeviceApproval(credential) {
+            const checkbox = document.getElementById('offline-attendance-enabled');
+            if (!checkbox) return false;
+            const approved = Boolean(credential && Number(credential.approved_until) > Date.now());
+            checkbox.disabled = !approved;
+            if (!approved) {
+                document.getElementById('offline-attendance-sync')?.classList.add('hidden');
+                document.getElementById('offline-attendance-clear-conflicts')?.classList.add('hidden');
+            }
+            if (!approved && offlineAttendanceEnabled()) {
+                checkbox.checked = false;
+                localStorage.removeItem(offlineAttendanceSettingKey());
+            } else {
+                checkbox.checked = approved && offlineAttendanceEnabled();
+            }
+            return approved;
+        }
+
+        async function refreshOfflineAttendanceDeviceStatus() {
+            if (CURRENT_USER.roleCode !== 'TEACHER') return;
+            const label = document.getElementById('offline-attendance-device-status');
+            let credential = await getOfflineAttendanceDeviceCredential();
+            if (!credential) {
+                setOfflineAttendanceDeviceApproval(null);
+                if (label) label.textContent = 'This browser has no enrollment request yet.';
+                return;
+            }
+            if (!navigator.onLine) {
+                const approved = setOfflineAttendanceDeviceApproval(credential);
+                if (label) label.textContent = approved
+                    ? 'Offline: using the most recently verified approval. Reconnect periodically to confirm it remains active.'
+                    : 'Connect to the internet to check this browser’s approval.';
+                return;
+            }
+            let result;
+            try {
+                result = await offlineAttendanceDeviceApi('status', {
+                    device_id: credential.device_id,
+                    device_token: credential.device_token
+                });
+            } catch (error) {
+                const approved = setOfflineAttendanceDeviceApproval(credential);
+                if (label) label.textContent = approved
+                    ? 'Could not refresh approval. The previously approved status is available temporarily; reconnect soon.'
+                    : error.message || 'Device approval could not be checked.';
+                return;
+            }
+            credential.status = result.status;
+            credential.approved_until = result.status === 'approved'
+                ? Date.now() + OFFLINE_ATTENDANCE_TTL_MS
+                : 0;
+            await saveOfflineAttendanceDeviceCredential(credential);
+            const approved = setOfflineAttendanceDeviceApproval(credential);
+            if (label) {
+                label.textContent = approved
+                    ? 'Approved for offline attendance. Refresh approval online at least every seven days.'
+                    : result.status === 'pending'
+                        ? 'Approval is pending. Ask your principal or AME administrator to review the request.'
+                        : result.status === 'revoked'
+                            ? 'This enrollment was revoked. Request approval again to re-enroll this browser.'
+                            : 'This browser is not registered. Submit a device approval request.';
+            }
+        }
+
+        async function requestOfflineAttendanceDeviceApproval() {
+            const label = document.getElementById('offline-attendance-device-status');
+            const deviceLabel = document.getElementById('offline-attendance-device-label')?.value.trim();
+            if (!navigator.onLine) {
+                if (label) label.textContent = 'Connect to the internet before requesting device approval.';
+                return;
+            }
+            if (!deviceLabel) {
+                if (label) label.textContent = 'Enter a short device label so the approver can identify this browser.';
+                return;
+            }
+            try {
+                let credential = await getOfflineAttendanceDeviceCredential();
+                if (credential?.status === 'revoked') {
+                    credential = await getOfflineAttendanceDeviceCredential(true, true);
+                } else if (!credential) {
+                    credential = await getOfflineAttendanceDeviceCredential(true);
+                }
+                const result = await offlineAttendanceDeviceApi('request', {
+                    device_id: credential.device_id,
+                    device_token: credential.device_token,
+                    device_label: deviceLabel
+                });
+                credential.status = result.status;
+                credential.approved_until = result.status === 'approved'
+                    ? Date.now() + OFFLINE_ATTENDANCE_TTL_MS
+                    : 0;
+                await saveOfflineAttendanceDeviceCredential(credential);
+                setOfflineAttendanceDeviceApproval(credential);
+                if (label) label.textContent = result.message;
+            } catch (error) {
+                if (label) label.textContent = error.message || 'Device approval could not be requested.';
+            }
+        }
+
+        async function loadManagedAttendanceDevices() {
+            const body = document.getElementById('managed-attendance-devices-body');
+            if (!body || !(CURRENT_USER.isAdmin || CURRENT_USER.roleCode === 'PRINCIPAL')) return;
+            try {
+                const result = await offlineAttendanceDeviceApi('list', {}, 'GET');
+                body.innerHTML = result.devices.length ? result.devices.map(device => {
+                    const schoolCell = CURRENT_USER.isAdmin
+                        ? `<td class="px-3 py-2">${escapeHTML(device.school_name)}</td>`
+                        : '';
+                    const action = device.status === 'pending'
+                        ? `<button type="button" onclick="updateManagedAttendanceDevice('${escapeHTML(device.device_id)}','approve')" class="rounded bg-ame-green px-2 py-1 text-[10px] font-bold text-white">Approve</button> <button type="button" onclick="updateManagedAttendanceDevice('${escapeHTML(device.device_id)}','revoke')" class="rounded border border-rose-300 px-2 py-1 text-[10px] font-bold text-rose-800">Reject</button>`
+                        : device.status === 'approved'
+                            ? `<button type="button" onclick="updateManagedAttendanceDevice('${escapeHTML(device.device_id)}','revoke')" class="rounded border border-rose-300 px-2 py-1 text-[10px] font-bold text-rose-800">Revoke</button>`
+                            : '<span class="text-slate-400">No action</span>';
+                    return `<tr>${schoolCell}<td class="px-3 py-2">${escapeHTML(device.device_label)}</td><td class="px-3 py-2">${escapeHTML(device.requester_name)}</td><td class="px-3 py-2 capitalize">${escapeHTML(device.status)}</td><td class="px-3 py-2">${escapeHTML(device.last_seen_at || 'Never')}</td><td class="px-3 py-2">${action}</td></tr>`;
+                }).join('') : `<tr><td colspan="${CURRENT_USER.isAdmin ? 6 : 5}" class="px-3 py-4 text-slate-500">No device enrollment requests found.</td></tr>`;
+            } catch (error) {
+                body.innerHTML = `<tr><td colspan="${CURRENT_USER.isAdmin ? 6 : 5}" class="px-3 py-4 text-rose-700">${escapeHTML(error.message || 'Device enrollments could not be loaded.')}</td></tr>`;
+            }
+        }
+
+        async function updateManagedAttendanceDevice(deviceId, action) {
+            if (!['approve', 'revoke'].includes(action)) return;
+            if (action === 'revoke' && !window.confirm('Revoke this browser’s offline attendance approval? Pending local attendance will no longer sync from this device.')) return;
+            try {
+                const result = await offlineAttendanceDeviceApi(action, { device_id: deviceId });
+                showToast(result.message, 'success');
+                await loadManagedAttendanceDevices();
+            } catch (error) {
+                showToast(error.message || 'Device approval could not be updated.', 'error');
+            }
+        }
+
+        async function initializeOfflineAttendance() {
+            const scope = offlineAttendanceScope();
+            const previousScope = localStorage.getItem('ame_offline_attendance_scope');
+            if (previousScope && previousScope !== scope && window.indexedDB) {
+                await deleteOfflineAttendanceDatabase();
+                localStorage.removeItem('ame_offline_attendance_enabled:' + previousScope);
+            }
+            localStorage.setItem('ame_offline_attendance_scope', scope);
+            const checkbox = document.getElementById('offline-attendance-enabled');
+            const status = document.getElementById('offline-attendance-status');
+            const syncButton = document.getElementById('offline-attendance-sync');
+            if (!checkbox || CURRENT_USER.roleCode !== 'TEACHER') return;
+            checkbox.disabled = true;
+            try {
+                let credential = await getOfflineAttendanceDeviceCredential();
+                if (navigator.onLine) {
+                    await refreshOfflineAttendanceDeviceStatus();
+                    credential = await getOfflineAttendanceDeviceCredential();
+                }
+                const approved = setOfflineAttendanceDeviceApproval(credential);
+                if (!approved) {
+                    if (status) status.textContent = 'Offline capture is unavailable until this browser has current approval.';
+                    return;
+                }
+                if (!checkbox.checked) {
+                    if (status) status.textContent = 'This browser is approved. Offline capture is currently disabled.';
+                    return;
+                }
+                const pending = await getOfflineAttendanceRecords('queue');
+                const conflicts = pending.filter(item => item.record.conflict).length;
+                status.textContent = pending.length
+                    ? `${pending.length} pending attendance submission(s)${conflicts ? ` · ${conflicts} need review` : ''}.`
+                    : 'Offline capture is enabled on this approved school device. No pending submissions.';
+                syncButton.classList.toggle('hidden', pending.length === 0);
+                document.getElementById('offline-attendance-clear-conflicts')?.classList.toggle('hidden', conflicts === 0);
+                if (pending.length && navigator.onLine) syncQueuedAttendance();
+            } catch (error) {
+                status.textContent = error.message || 'Encrypted offline attendance is unavailable.';
+                checkbox.checked = false;
+                localStorage.removeItem(offlineAttendanceSettingKey());
+            }
+        }
+
+        async function toggleOfflineAttendance() {
+            const checkbox = document.getElementById('offline-attendance-enabled');
+            const status = document.getElementById('offline-attendance-status');
+            if (!checkbox || CURRENT_USER.roleCode !== 'TEACHER') return;
+            if (checkbox.checked) {
+                if (!await offlineAttendanceDeviceApproved()) {
+                    checkbox.checked = false;
+                    checkbox.disabled = true;
+                    status.textContent = 'A currently approved device enrollment is required before offline capture can be enabled.';
+                    return;
+                }
+                if (!window.confirm('Confirm this is an authorized school device with a secured user account. Attendance entries may be stored here temporarily until synced or expired.')) {
+                    checkbox.checked = false;
+                    return;
+                }
+                localStorage.setItem(offlineAttendanceSettingKey(), 'true');
+                try {
+                    await openOfflineAttendanceDatabase();
+                    status.textContent = 'Encrypted offline capture is enabled for your account and school.';
+                    await updateOfflineAttendanceStatus();
+                } catch (error) {
+                    checkbox.checked = false;
+                    localStorage.removeItem(offlineAttendanceSettingKey());
+                    status.textContent = error.message || 'Offline attendance could not be enabled.';
+                }
+                return;
+            }
+            const queued = await getOfflineAttendanceRecords('queue').catch(() => []);
+            if (queued.length && !window.confirm('Disabling offline capture will delete all pending attendance and cached rosters on this device. Continue?')) {
+                checkbox.checked = true;
+                return;
+            }
+            try {
+                await deleteOfflineAttendanceRecords();
+                localStorage.removeItem(offlineAttendanceSettingKey());
+                status.textContent = 'Offline capture is disabled and local attendance has been cleared.';
+                document.getElementById('offline-attendance-sync')?.classList.add('hidden');
+            } catch (error) {
+                checkbox.checked = true;
+                status.textContent = error.message || 'Local attendance could not be cleared.';
+            }
+        }
+
+        async function updateOfflineAttendanceStatus(message = '') {
+            const status = document.getElementById('offline-attendance-status');
+            const syncButton = document.getElementById('offline-attendance-sync');
+            if (!status || !offlineAttendanceEnabled()) return;
+            const pending = await getOfflineAttendanceRecords('queue');
+            const conflicts = pending.filter(item => item.record.conflict).length;
+            syncButton.classList.toggle('hidden', pending.length === 0);
+            document.getElementById('offline-attendance-clear-conflicts')?.classList.toggle('hidden', conflicts === 0);
+            status.textContent = message || (pending.length
+                ? `${pending.length} pending attendance submission(s)${conflicts ? ` · ${conflicts} need review` : ''}.`
+                : 'Offline capture is enabled on this approved school device. No pending submissions.');
+        }
+
+        async function clearOfflineAttendanceConflicts() {
+            const pending = await getOfflineAttendanceRecords('queue');
+            const conflicts = pending.filter(item => item.record.conflict);
+            if (!conflicts.length) return;
+            if (!window.confirm('Only clear these after reviewing the current online attendance and manually re-entering any changes you still need. Clear the stored conflicting submissions?')) return;
+            try {
+                for (const item of conflicts) {
+                    await deleteOfflineAttendanceRecord(item.record.id);
+                    await deleteOfflineAttendanceContext(item.record.context_key);
+                }
+                await updateOfflineAttendanceStatus('Reviewed conflict data was cleared. Reload the online class list before entering any remaining changes.');
+            } catch (error) {
+                document.getElementById('offline-attendance-status').textContent = error.message || 'Conflicting attendance could not be cleared.';
+            }
+        }
+
+        function attendanceContext() {
+            return {
+                year: document.getElementById('attendance-year')?.value || '2026',
+                term: document.getElementById('attendance-term')?.value || '1',
+                class_name: document.getElementById('attendance-class-filter')?.value || '',
+                date: document.getElementById('class-attendance-date')?.value || '',
+                subject: typeof ACTIVE_TEACHER_SUBJECT === 'string' ? ACTIVE_TEACHER_SUBJECT : ''
+            };
+        }
+
+        function attendanceContextKey(context) {
+            return JSON.stringify([context.year, context.term, context.class_name, context.date, context.subject]);
+        }
+
+        function renderAttendanceRoster(result) {
+            const saved = result.attendance || {};
+            return result.roster.length ? result.roster.map(row => {
+                const studentId = Number(row.student_id || 0);
+                const record = saved[`id:${studentId}`] || {};
+                const baseStatus = record.status || '';
+                const baseNote = record.note || '';
+                return `<tr><td class="px-3 py-2 font-semibold">${escapeHTML(row.student_name)}${row.student_number ? `<span class="ml-1 text-[10px] font-normal text-slate-500">${escapeHTML(row.student_number)}</span>` : ''}${!studentId ? '<span class="ml-1 text-[10px] text-amber-700">Not linked</span>' : ''}</td><td class="px-3 py-2"><select data-attendance-id="${studentId}" data-attendance-version="${escapeHTML(record.updated_at || '')}" data-base-status="${escapeHTML(baseStatus)}" data-base-note="${escapeHTML(baseNote)}" ${studentId ? '' : 'disabled'} class="rounded-md border border-slate-300 bg-white px-2 py-1"><option value="present" ${record.status === 'present' ? 'selected' : ''}>Present</option><option value="absent" ${record.status === 'absent' ? 'selected' : ''}>Absent</option><option value="late" ${record.status === 'late' ? 'selected' : ''}>Late</option><option value="excused" ${record.status === 'excused' ? 'selected' : ''}>Excused</option></select></td><td class="px-3 py-2"><input data-attendance-note="${studentId}" ${studentId ? '' : 'disabled'} maxlength="500" value="${escapeHTML(record.note || '')}" class="w-full rounded-md border border-slate-300 px-2 py-1"></td></tr>`;
+            }).join('') : '<tr><td colspan="3" class="px-3 py-3 text-slate-500">No roster found for this class.</td></tr>';
+        }
+
+        async function cacheAttendanceRoster(context, result) {
+            if (!offlineAttendanceEnabled() || !await offlineAttendanceDeviceApproved()) return;
+            const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(attendanceContextKey(context)));
+            const key = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+            await saveOfflineAttendanceRecord({
+                id: `roster:${offlineAttendanceScope()}:${key}`,
+                scope: offlineAttendanceScope(),
+                kind: 'roster',
+                context_key: attendanceContextKey(context),
+                payload: result
+            });
+        }
+
+        async function queueAttendancePayload(payload, requestId = createOfflineRequestId()) {
+            if (!await offlineAttendanceDeviceApproved()) {
+                throw new Error('This browser is not currently approved to store offline attendance.');
+            }
+            const existing = await getOfflineAttendanceRecords('queue');
+            const contextKey = attendanceContextKey(payload);
+            const prior = existing.find(item => item.record.context_key === contextKey);
+            let id = requestId;
+            if (prior) {
+                id = prior.record.id;
+                const previousRows = new Map(prior.payload.rows.map(row => [Number(row.student_id), row]));
+                payload.rows = payload.rows.map(row => {
+                    const previous = previousRows.get(Number(row.student_id));
+                    return previous ? {
+                        ...row,
+                        base_updated_at: previous.base_updated_at,
+                        base_status: previous.base_status,
+                        base_note: previous.base_note
+                    } : row;
+                });
+            }
+            await saveOfflineAttendanceRecord({
+                id,
+                scope: offlineAttendanceScope(),
+                kind: 'queue',
+                context_key: contextKey,
+                payload,
+                conflict: Boolean(prior?.record.conflict),
+                expires_at: prior?.record.expires_at || Date.now() + OFFLINE_ATTENDANCE_TTL_MS
+            });
+            return id;
+        }
+
+        function createOfflineRequestId() {
+            if (crypto.randomUUID) return crypto.randomUUID();
+            const bytes = crypto.getRandomValues(new Uint8Array(16));
+            bytes[6] = (bytes[6] & 0x0f) | 0x40;
+            bytes[8] = (bytes[8] & 0x3f) | 0x80;
+            const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+            return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+        }
+
+        async function sendAttendancePayload(payload, requestId = '', offlineSync = false) {
+            const data = new FormData();
+            data.append('action', 'save_attendance');
+            data.append('year', payload.year);
+            data.append('term', payload.term);
+            data.append('class_name', payload.class_name);
+            data.append('date', payload.date);
+            data.append('subject', payload.subject || '');
+            data.append('attendance_json', JSON.stringify(payload.rows));
+            if (requestId) data.append('offline_request_id', requestId);
+            if (offlineSync) {
+                const credential = await getOfflineAttendanceDeviceCredential();
+                if (!credential || !await offlineAttendanceDeviceApproved()) {
+                    throw new Error('This browser is not currently approved to sync offline attendance.');
+                }
+                data.append('offline_sync', '1');
+                data.append('offline_device_id', credential.device_id);
+                data.append('offline_device_token', credential.device_token);
+            }
+            const response = await fetch(appUrl('api/attendance.php'), {
+                method: 'POST',
+                headers: { 'X-CSRF-Token': CSRF_TOKEN },
+                body: data
+            });
+            const result = await response.json();
+            if (!response.ok || !result.success) {
+                const error = new Error(result.message || 'Attendance could not be saved.');
+                error.status = response.status;
+                throw error;
+            }
+            return result;
+        }
+
+        async function syncQueuedAttendance() {
+            if (!offlineAttendanceEnabled()) return;
+            const status = document.getElementById('offline-attendance-status');
+            if (!status) return;
+            if (!await offlineAttendanceDeviceApproved()) {
+                status.textContent = 'This browser’s approval is expired or revoked. Reconnect and check with your principal before syncing.';
+                return;
+            }
+            if (!navigator.onLine) {
+                await updateOfflineAttendanceStatus('Offline: attendance will sync when this device reconnects.');
+                return;
+            }
+            try {
+                const pending = await getOfflineAttendanceRecords('queue');
+                let synced = 0;
+                let conflictCount = 0;
+                for (const item of pending) {
+                    if (item.record.conflict) {
+                        conflictCount++;
+                        continue;
+                    }
+                    try {
+                        await sendAttendancePayload(item.payload, item.record.id, true);
+                        await deleteOfflineAttendanceRecord(item.record.id);
+                        await deleteOfflineAttendanceContext(item.record.context_key);
+                        synced++;
+                    } catch (error) {
+                        if (error.status === 409) {
+                            await markOfflineAttendanceConflict(item.record);
+                            conflictCount++;
+                            continue;
+                        }
+                        if (error.status && error.status < 500) {
+                            await updateOfflineAttendanceStatus(error.message);
+                            return;
+                        }
+                        throw error;
+                    }
+                }
+                const message = conflictCount
+                    ? `${synced} synced · ${conflictCount} submission(s) need review. Reload the class list and resolve them manually.`
+                    : synced
+                        ? `${synced} offline attendance submission(s) synced and removed from this device.`
+                        : '';
+                await updateOfflineAttendanceStatus(message);
+                if (synced && currentTab === 'attendance') await loadClassAttendance();
+            } catch (error) {
+                status.textContent = error.message || 'Pending attendance could not be synchronized.';
+            }
+        }
+
+        async function deleteOfflineAttendanceRecord(id) {
+            const db = await openOfflineAttendanceDatabase();
+            const transaction = db.transaction('records', 'readwrite');
+            transaction.objectStore('records').delete(id);
+            await new Promise((resolve, reject) => {
+                transaction.oncomplete = resolve;
+                transaction.onerror = () => reject(transaction.error || new Error('Synced attendance could not be removed.'));
+                transaction.onabort = () => reject(transaction.error || new Error('Synced attendance could not be removed.'));
+            });
+        }
+
+        async function deleteOfflineAttendanceContext(contextKey) {
+            const db = await openOfflineAttendanceDatabase();
+            const records = await idbRequest(db.transaction('records', 'readonly').objectStore('records').getAll());
+            const matching = records.filter(record => record.scope === offlineAttendanceScope() && record.context_key === contextKey);
+            const transaction = db.transaction('records', 'readwrite');
+            matching.forEach(record => transaction.objectStore('records').delete(record.id));
+            await new Promise((resolve, reject) => {
+                transaction.oncomplete = resolve;
+                transaction.onerror = () => reject(transaction.error || new Error('Locally cached attendance could not be removed.'));
+                transaction.onabort = () => reject(transaction.error || new Error('Locally cached attendance could not be removed.'));
+            });
+        }
+
+        async function markOfflineAttendanceConflict(record) {
+            const db = await openOfflineAttendanceDatabase();
+            const transaction = db.transaction('records', 'readwrite');
+            transaction.objectStore('records').put({ ...record, conflict: true });
+            await new Promise((resolve, reject) => {
+                transaction.oncomplete = resolve;
+                transaction.onerror = () => reject(transaction.error || new Error('The attendance conflict could not be retained.'));
+                transaction.onabort = () => reject(transaction.error || new Error('The attendance conflict could not be retained.'));
+            });
+        }
+
+        window.addEventListener('online', async () => {
+            if (CURRENT_USER.roleCode === 'TEACHER') {
+                try {
+                    await refreshOfflineAttendanceDeviceStatus();
+                    await syncQueuedAttendance();
+                } catch (error) {
+                    const status = document.getElementById('offline-attendance-device-status');
+                    if (status) status.textContent = error.message || 'Device approval could not be refreshed.';
+                }
+            }
+        });
         let classAttendanceRequestId = 0;
 
         function initializeTeacherSubjects() {
@@ -3557,6 +4857,172 @@ $csrfToken = ame_csrf_token();
             } catch (error) {
                 body.innerHTML = '<tr><td colspan="6" class="px-4 py-4 text-rose-700">Finance report could not be loaded.</td></tr>';
                 document.getElementById('finance-report-summary').textContent = error.message;
+            }
+        }
+
+        function updateChargeTypeOptions() {
+            const schoolSelect = document.getElementById('learner-charge-school');
+            const typeSelect = document.getElementById('learner-charge-type');
+            if (!schoolSelect || !typeSelect) return;
+            const schoolCode = schoolSelect.selectedOptions[0]?.dataset.schoolCode || '';
+            const highSchool = ['AME-HS-01', 'AME-HS-02'].includes(schoolCode);
+            [...typeSelect.options].forEach(option => {
+                option.disabled = highSchool
+                    ? option.value !== 'approved_non_tuition'
+                    : option.value !== 'construction_contribution';
+            });
+            typeSelect.value = highSchool ? 'approved_non_tuition' : 'construction_contribution';
+        }
+
+        async function createLearnerChargeSchedule(event) {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const status = document.getElementById('learner-charge-schedule-status');
+            const data = new FormData(form);
+            data.append('action', 'create_schedule');
+            status.textContent = 'Saving draft…';
+            try {
+                const response = await fetch(appUrl('api/learner-finance.php'), {
+                    method: 'POST',
+                    headers: { 'X-CSRF-Token': CSRF_TOKEN },
+                    body: data
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'The schedule could not be saved.');
+                status.textContent = result.message;
+                showToast(result.message, 'success');
+                document.getElementById('learner-finance-year').value = form.elements.year.value;
+                form.reset();
+                updateChargeTypeOptions();
+                await loadLearnerFinance();
+            } catch (error) {
+                status.textContent = error.message || 'The schedule could not be saved.';
+                showToast(status.textContent, 'error');
+            }
+        }
+
+        async function loadLearnerFinance() {
+            const schedulesBody = document.getElementById('learner-charge-schedules-body');
+            const chargesBody = document.getElementById('learner-charges-body');
+            const summary = document.getElementById('learner-finance-summary');
+            if (!schedulesBody || !chargesBody || !summary) return;
+            const year = document.getElementById('learner-finance-year')?.value || String(new Date().getFullYear());
+            const schoolId = document.getElementById('learner-finance-school-filter')?.value || 'ALL';
+            const params = new URLSearchParams({ year });
+            if (CURRENT_USER.isAdmin) params.set('school_id', schoolId);
+            summary.textContent = 'Loading annual schedules and learner balances…';
+            try {
+                const response = await fetch(appUrl(`api/learner-finance.php?${params}`));
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'Learner finance could not be loaded.');
+                const schedules = Array.isArray(result.schedules) ? result.schedules : [];
+                const charges = Array.isArray(result.charges) ? result.charges : [];
+                const admin = CURRENT_USER.isAdmin;
+                const canRecord = ['PRINCIPAL', 'BURSAR'].includes(CURRENT_USER.roleCode);
+                schedulesBody.innerHTML = schedules.length ? schedules.map(schedule => {
+                    const category = schedule.charge_type === 'construction_contribution'
+                        ? 'Optional construction contribution'
+                        : 'Approved non-tuition charge';
+                    let action = '';
+                    if (admin && schedule.status === 'draft') {
+                        action = `<button type="button" onclick="manageLearnerChargeSchedule(${Number(schedule.id)}, 'approve_schedule')" class="rounded bg-emerald-700 px-2 py-1 text-[10px] font-bold text-white">Approve &amp; apply</button>`;
+                    } else if (admin && schedule.status === 'approved') {
+                        action = `<button type="button" onclick="manageLearnerChargeSchedule(${Number(schedule.id)}, 'close_schedule')" class="rounded border border-slate-300 px-2 py-1 text-[10px] font-semibold text-slate-700">Close</button>`;
+                    }
+                    return `<tr>
+                        ${admin ? `<td class="px-3 py-2 font-semibold">${escapeHTML(schedule.school_name)}</td>` : ''}
+                        <td class="px-3 py-2"><div class="font-semibold">${escapeHTML(schedule.name)}</div><div class="mt-0.5 text-[10px] text-slate-500">${category}</div></td>
+                        <td class="px-3 py-2">${escapeHTML(schedule.academic_year)}</td>
+                        <td class="px-3 py-2 text-right font-mono">${Number(schedule.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                        <td class="px-3 py-2">${escapeHTML(schedule.approval_reference)}</td>
+                        <td class="px-3 py-2"><span class="rounded-full px-2 py-1 text-[10px] font-bold ${schedule.status === 'approved' ? 'bg-emerald-50 text-emerald-800' : schedule.status === 'closed' ? 'bg-slate-100 text-slate-700' : 'bg-amber-50 text-amber-800'}">${escapeHTML(schedule.status)}</span><div class="mt-1 text-[10px] text-slate-500">${Number(schedule.learner_count).toLocaleString()} learner(s)</div></td>
+                        ${admin ? `<td class="px-3 py-2">${action || '—'}</td>` : ''}
+                    </tr>`;
+                }).join('') : `<tr><td colspan="${admin ? 7 : 5}" class="px-3 py-4 text-slate-500">No charge schedules are configured for ${escapeHTML(year)}. Tuition is not preconfigured.</td></tr>`;
+
+                chargesBody.innerHTML = charges.length ? charges.map(charge => {
+                    const optional = charge.charge_type === 'construction_contribution';
+                    const paymentControl = canRecord && Number(charge.balance) > 0 && charge.schedule_status === 'approved'
+                        ? `<div class="flex min-w-[250px] flex-wrap items-center gap-1">
+                                <input data-payment-amount="${Number(charge.charge_id)}" type="number" min="0.01" max="${Number(charge.balance).toFixed(2)}" step="0.01" placeholder="Amount" class="w-24 rounded border border-slate-300 px-2 py-1">
+                                <input data-payment-reference="${Number(charge.charge_id)}" maxlength="100" placeholder="Reference (optional)" class="w-36 rounded border border-slate-300 px-2 py-1">
+                                <select data-payment-channel="${Number(charge.charge_id)}" class="rounded border border-slate-300 bg-white px-2 py-1"><option>School Bursar Receipt</option><option>MoMo / Mobile Money</option><option>Standard Bank EFT</option></select>
+                                <button type="button" onclick="recordLearnerChargePayment(${Number(charge.charge_id)})" class="rounded bg-ame-green px-2 py-1 text-[10px] font-bold text-white">Record</button>
+                            </div>`
+                        : canRecord && Number(charge.balance) <= 0
+                            ? '<span class="text-emerald-700">Target met</span>'
+                            : canRecord && charge.schedule_status !== 'approved'
+                                ? '<span class="text-slate-500">Schedule closed</span>'
+                                : '';
+                    const payments = Array.isArray(charge.payments) ? charge.payments : [];
+                    const paymentHistory = payments.length
+                            ? `<details class="mt-1 text-[10px] text-slate-500"><summary class="cursor-pointer">${payments.length} receipt(s)</summary><div class="mt-1 space-y-1">${payments.map(payment => `<div>${escapeHTML(payment.transaction_date)} · ${Number(payment.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · ${escapeHTML(payment.payment_channel)} · REC-${Number(payment.transaction_id)}${payment.reference_number ? ` · Ref ${escapeHTML(payment.reference_number)}` : ''}</div>`).join('')}</div></details>`
+                            : '<div class="mt-1 text-[10px] text-slate-400">No payments recorded</div>';
+                    return `<tr>
+                        ${admin ? `<td class="px-3 py-2">${escapeHTML(charge.school_name)}</td>` : ''}
+                        <td class="px-3 py-2"><div class="font-semibold">${escapeHTML(charge.student_name)}</div><div class="text-[10px] text-slate-500">${escapeHTML(charge.student_number)}</div></td>
+                        <td class="px-3 py-2"><div class="font-semibold">${escapeHTML(charge.charge_name)}</div><div class="mt-0.5 text-[10px] ${optional ? 'text-amber-700' : 'text-slate-500'}">${optional ? 'Optional contribution target · not a required fee' : 'Approved non-tuition charge'}</div></td>
+                        <td class="px-3 py-2 text-right font-mono">${Number(charge.amount_due).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                        <td class="px-3 py-2 text-right font-mono">${Number(charge.amount_paid).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${paymentHistory}</td>
+                        <td class="px-3 py-2 text-right font-mono">${Number(charge.balance).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                        ${canRecord ? `<td class="px-3 py-2">${paymentControl}</td>` : ''}
+                    </tr>`;
+                }).join('') : `<tr><td colspan="${admin ? 6 : (canRecord ? 7 : 6)}" class="px-3 py-4 text-slate-500">No approved learner charges or construction contribution targets exist for ${escapeHTML(year)}.</td></tr>`;
+                summary.textContent = `${schedules.length} schedule(s) · ${charges.length} learner balance(s) · ${year}`;
+            } catch (error) {
+                const message = error instanceof Error ? error.message : 'Learner finance could not be loaded.';
+                summary.textContent = message;
+                schedulesBody.innerHTML = `<tr><td colspan="${CURRENT_USER.isAdmin ? 7 : 5}" class="px-3 py-4 text-rose-700">${escapeHTML(message)}</td></tr>`;
+                chargesBody.innerHTML = `<tr><td colspan="${CURRENT_USER.isAdmin ? 6 : (['PRINCIPAL', 'BURSAR'].includes(CURRENT_USER.roleCode) ? 7 : 6)}" class="px-3 py-4 text-rose-700">${escapeHTML(message)}</td></tr>`;
+            }
+        }
+
+        async function manageLearnerChargeSchedule(scheduleId, action) {
+            const prompt = action === 'approve_schedule'
+                ? 'Approve this annual schedule and apply it to all active learners at that school?'
+                : 'Close this schedule? Existing balances will remain visible, but further payments will stop.';
+            if (!window.confirm(prompt)) return;
+            const data = new FormData();
+            data.append('action', action);
+            data.append('schedule_id', String(scheduleId));
+            try {
+                const response = await fetch(appUrl('api/learner-finance.php'), {
+                    method: 'POST',
+                    headers: { 'X-CSRF-Token': CSRF_TOKEN },
+                    body: data
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'The schedule could not be updated.');
+                showToast(result.message, 'success');
+                await loadLearnerFinance();
+            } catch (error) {
+                showToast(error.message || 'The schedule could not be updated.', 'error');
+            }
+        }
+
+        async function recordLearnerChargePayment(chargeId) {
+            const amount = document.querySelector(`[data-payment-amount="${chargeId}"]`)?.value || '';
+            const channel = document.querySelector(`[data-payment-channel="${chargeId}"]`)?.value || '';
+            const data = new FormData();
+            data.append('action', 'record_payment');
+            data.append('charge_id', String(chargeId));
+            data.append('amount', amount);
+            data.append('channel', channel);
+            data.append('reference', document.querySelector(`[data-payment-reference="${chargeId}"]`)?.value.trim() || '');
+            const today = new Date();
+            data.append('transaction_date', new Date(today.getTime() - today.getTimezoneOffset() * 60000).toISOString().slice(0, 10));
+            try {
+                const response = await fetch(appUrl('api/learner-finance.php'), {
+                    method: 'POST',
+                    headers: { 'X-CSRF-Token': CSRF_TOKEN },
+                    body: data
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'Payment could not be recorded.');
+                showToast(`${result.message} Receipt ${result.receipt_number}.`, 'success');
+                await Promise.all([loadLearnerFinance(), loadFinanceReport()]);
+            } catch (error) {
+                showToast(error.message || 'Payment could not be recorded.', 'error');
             }
         }
 
@@ -4375,63 +5841,222 @@ $csrfToken = ame_csrf_token();
         }
 
         let pendingBulkStudents = [];
+        let pendingBulkDiagnostics = [];
+        let bulkStudentImportValid = false;
 
         function openBulkStudentImport() {
             document.getElementById('bulk-student-import-panel')?.classList.remove('hidden');
             document.getElementById('bulk-student-import-panel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
 
+        function parseDelimitedStudentRows(text) {
+            const source = String(text || '').replace(/^\uFEFF/, '');
+            const firstLine = source.split(/\r?\n/, 1)[0] || '';
+            const delimiterCounts = [',', ';', '\t'].map(delimiter => {
+                let count = 0;
+                let quoted = false;
+                for (let index = 0; index < firstLine.length; index += 1) {
+                    if (firstLine[index] === '"') {
+                        if (quoted && firstLine[index + 1] === '"') index += 1;
+                        else quoted = !quoted;
+                    } else if (!quoted && firstLine[index] === delimiter) {
+                        count += 1;
+                    }
+                }
+                return { delimiter, count };
+            }).sort((left, right) => right.count - left.count);
+            const delimiter = delimiterCounts[0].count > 0 ? delimiterCounts[0].delimiter : ',';
+            const rows = [];
+            let cells = [];
+            let value = '';
+            let quoted = false;
+            let line = 1;
+            let rowLine = 1;
+            for (let index = 0; index < source.length; index += 1) {
+                const character = source[index];
+                if (character === '"') {
+                    if (quoted && source[index + 1] === '"') {
+                        value += '"';
+                        index += 1;
+                    } else if (quoted) {
+                        quoted = false;
+                    } else if (value.trim() === '') {
+                        value = '';
+                        quoted = true;
+                    } else {
+                        value += character;
+                    }
+                } else if (character === delimiter && !quoted) {
+                    cells.push(value.trim());
+                    value = '';
+                } else if ((character === '\r' || character === '\n') && !quoted) {
+                    cells.push(value.trim());
+                    if (cells.some(cell => cell !== '')) rows.push({ cells, line: rowLine });
+                    cells = [];
+                    value = '';
+                    if (character === '\r' && source[index + 1] === '\n') index += 1;
+                    line += 1;
+                    rowLine = line;
+                } else if (character === '\r' || character === '\n') {
+                    value += '\n';
+                    if (character === '\r' && source[index + 1] === '\n') index += 1;
+                    line += 1;
+                } else {
+                    value += character;
+                }
+            }
+            if (quoted) throw new Error('The CSV/TXT file contains an unclosed quoted field.');
+            cells.push(value.trim());
+            if (cells.some(cell => cell !== '')) rows.push({ cells, line: rowLine });
+            return rows;
+        }
+
+        function mapBulkStudentRows(records) {
+            if (!records.length) return [];
+            const normalizeHeader = value => String(value || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
+            const aliases = {
+                student_number: ['studentnumber', 'admissionnumber', 'admissionno', 'number', 'id'],
+                first_name: ['firstname', 'givenname'],
+                last_name: ['lastname', 'surname', 'familyname'],
+                grade_or_class: ['grade', 'gradeform', 'gradeorclass', 'class', 'classname', 'form'],
+                student_name: ['studentname', 'fullname', 'name']
+            };
+            const headers = records[0].cells.map(normalizeHeader);
+            const isHeader = headers.some(header => Object.values(aliases).some(names => names.includes(header)));
+            const body = isHeader ? records.slice(1) : records;
+            const headerIndexes = {};
+            const cleanText = value => String(value || '').replace(/\s+/g, ' ').trim();
+            if (isHeader) {
+                Object.entries(aliases).forEach(([field, names]) => {
+                    headerIndexes[field] = headers.findIndex(header => names.includes(header));
+                });
+            }
+            return body.map((record, index) => {
+                const columns = record.cells;
+                const row = { student_number: '', first_name: '', last_name: '', grade_or_class: '', student_name: '', source_row: record.line || index + 1 };
+                if (isHeader) {
+                    Object.entries(headerIndexes).forEach(([field, columnIndex]) => {
+                        if (columnIndex >= 0) row[field] = field === 'student_number'
+                            ? String(columns[columnIndex] || '').trim()
+                            : cleanText(columns[columnIndex]);
+                    });
+                } else if (columns.length >= 4) {
+                    row.student_number = String(columns[0] || '').trim();
+                    row.first_name = cleanText(columns[1]);
+                    row.last_name = cleanText(columns[2]);
+                    row.grade_or_class = cleanText(columns[3]);
+                } else if (columns.length === 3) {
+                    row.student_number = String(columns[0] || '').trim();
+                    row.student_name = cleanText(columns[1]);
+                    row.grade_or_class = cleanText(columns[2]);
+                } else if (columns.length === 2) {
+                    row.first_name = cleanText(columns[0]);
+                    row.last_name = cleanText(columns[1]);
+                } else {
+                    row.student_name = cleanText(columns[0]);
+                }
+                if (!row.first_name && !row.last_name && row.student_name) {
+                    const parts = row.student_name.trim().split(/\s+/).filter(Boolean);
+                    if (parts.length >= 2) {
+                        row.last_name = parts.pop();
+                        row.first_name = parts.join(' ');
+                    }
+                }
+                return row;
+            }).filter(row => row.student_number || row.first_name || row.last_name || row.student_name || row.grade_or_class);
+        }
+
+        function renderBulkStudentPreview() {
+            const preview = document.getElementById('bulk-student-preview');
+            const confirmButton = document.getElementById('bulk-student-confirm');
+            const errorsByRow = new Map();
+            pendingBulkDiagnostics.forEach(item => {
+                const key = Number(item.row || 0);
+                if (!errorsByRow.has(key)) errorsByRow.set(key, []);
+                errorsByRow.get(key).push(item);
+            });
+            preview.innerHTML = pendingBulkStudents.map(row => {
+                const diagnostics = errorsByRow.get(Number(row.source_row)) || [];
+                const messages = diagnostics.map(item => `<span class="mr-1 inline-block rounded px-1.5 py-0.5 ${item.severity === 'error' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-900'}">${escapeHTML(item.message)}</span>`).join('');
+                return `<tr><td class="p-2">${Number(row.source_row)}</td><td class="p-2">${escapeHTML(row.student_number || 'Generated on import')}</td><td class="p-2">${escapeHTML(row.first_name || '—')}</td><td class="p-2 font-semibold">${escapeHTML(row.last_name || '—')}</td><td class="p-2">${escapeHTML(row.grade_or_class || 'Unassigned')}</td><td class="p-2">${messages || '<span class="text-emerald-700">Ready</span>'}</td></tr>`;
+            }).join('');
+            const globalDiagnostics = errorsByRow.get(0) || [];
+            if (globalDiagnostics.length) {
+                preview.insertAdjacentHTML('beforeend', `<tr><td colspan="6" class="p-2 text-rose-800">${globalDiagnostics.map(item => escapeHTML(item.message)).join(' ')}</td></tr>`);
+            }
+            confirmButton.disabled = !bulkStudentImportValid;
+        }
+
+        async function validateBulkStudentPreview() {
+            const status = document.getElementById('bulk-student-status');
+            const data = new FormData();
+            data.set('action', 'validate_bulk_import');
+            data.set('year', document.getElementById('enrolment-year-filter')?.value || String(new Date().getFullYear()));
+            data.set('term', document.getElementById('enrolment-term-filter')?.value && document.getElementById('enrolment-term-filter').value !== '0' ? document.getElementById('enrolment-term-filter').value : '1');
+            data.set('school_id', String(CURRENT_USER.schoolId || 0));
+            data.set('students_json', JSON.stringify(pendingBulkStudents));
+            status.textContent = 'Checking names and learner numbers against the school register…';
+            status.className = 'mt-3 text-xs text-slate-600';
+            document.getElementById('bulk-student-confirm').disabled = true;
+            const response = await fetch(appUrl('api/students.php'), {
+                method: 'POST',
+                headers: { 'X-CSRF-Token': CSRF_TOKEN },
+                body: data
+            });
+            const result = await response.json();
+            if (!response.ok || !result.success) throw new Error(result.message || 'Learner rows could not be validated.');
+            pendingBulkDiagnostics = result.diagnostics || [];
+            bulkStudentImportValid = Boolean(result.valid);
+            renderBulkStudentPreview();
+            const errors = pendingBulkDiagnostics.filter(item => item.severity === 'error').length;
+            const warnings = pendingBulkDiagnostics.filter(item => item.severity === 'warning').length;
+            status.textContent = `${result.valid_row_count} learner row(s) checked · ${errors} error(s) · ${warnings} warning(s). ${errors ? 'Correct the errors before importing.' : 'Review all warnings before confirming.'}`;
+            status.className = errors ? 'mt-3 text-xs text-rose-700' : (warnings ? 'mt-3 text-xs text-amber-800' : 'mt-3 text-xs text-emerald-700');
+        }
+
         async function previewBulkStudents(event) {
             const file = event.target.files?.[0];
             const status = document.getElementById('bulk-student-status');
-            const preview = document.getElementById('bulk-student-preview');
             pendingBulkStudents = [];
+            pendingBulkDiagnostics = [];
+            bulkStudentImportValid = false;
+            renderBulkStudentPreview();
             if (!file) return;
             status.textContent = `Reading ${file.name}…`;
             try {
                 const extension = file.name.split('.').pop()?.toLowerCase();
                 if (extension === 'csv' || extension === 'txt') {
-                    const text = await file.text();
-                    const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).filter(line => line.trim());
-                    const firstLine = (lines[0] || '').toLowerCase();
-                    const start = /student|number|name|grade|class/.test(firstLine) ? 1 : 0;
-                    pendingBulkStudents = lines.slice(start).map(line => {
-                        const columns = line.split(/[,;\t]/).map(value => value.trim().replace(/^"|"$/g, ''));
-                        return { student_number: columns[0] || '', first_name: columns[1] || '', last_name: columns[2] || '', grade_or_class: columns[3] || '', student_name: columns.length === 3 ? columns[1] : '' };
-                    }).filter(row => row.student_number || row.student_name);
+                    pendingBulkStudents = mapBulkStudentRows(parseDelimitedStudentRows(await file.text()));
                 } else if (extension === 'xls' || extension === 'xlsx') {
                     if (!window.XLSX) throw new Error('Excel import library could not be loaded.');
                     const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' });
-                    const rows = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], { defval: '' });
-                    pendingBulkStudents = rows.map(row => {
-                        const keys = Object.keys(row);
-                        const getValue = names => { const key = keys.find(candidate => names.includes(candidate.toLowerCase().replace(/[_\s]/g, '')) || names.includes(candidate.toLowerCase())); return key ? String(row[key]).trim() : ''; };
-                        return {
-                            student_number: getValue(['studentnumber', 'student number', 'admissionnumber', 'admission number', 'number', 'id']),
-                            first_name: getValue(['firstname', 'first name']),
-                            last_name: getValue(['lastname', 'last name', 'surname']),
-                            grade_or_class: getValue(['grade', 'grade form', 'grade or form', 'class', 'class name']),
-                            student_name: getValue(['studentname', 'student name', 'name'])
-                        };
-                    }).filter(row => row.student_number || row.student_name);
+                    const sheetName = workbook.SheetNames[0];
+                    if (!sheetName) throw new Error('The Excel file does not contain a worksheet.');
+                    const matrix = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, defval: '', blankrows: false, raw: false });
+                    pendingBulkStudents = mapBulkStudentRows(matrix.map((cells, index) => ({ cells, line: index + 1 })));
                 } else {
                     throw new Error('Choose CSV, TXT, XLS, or XLSX.');
                 }
                 if (!pendingBulkStudents.length) throw new Error('No valid learner rows were found.');
-                preview.innerHTML = pendingBulkStudents.map(row => `<tr><td class="p-2">${escapeHTML(row.student_number || 'Generated on import')}</td><td class="p-2">${escapeHTML(row.first_name || '—')}</td><td class="p-2 font-semibold">${escapeHTML(row.last_name || row.student_name || '—')}</td><td class="p-2">${escapeHTML(row.grade_or_class || '—')}</td></tr>`).join('');
-                status.textContent = `${pendingBulkStudents.length} learner(s) ready to import. Review and confirm.`;
+                renderBulkStudentPreview();
+                await validateBulkStudentPreview();
             } catch (error) {
                 pendingBulkStudents = [];
-                status.textContent = error.message;
+                pendingBulkDiagnostics = [];
+                bulkStudentImportValid = false;
+                renderBulkStudentPreview();
+                status.textContent = error.message || 'Learner file could not be read.';
                 status.className = 'mt-3 text-xs text-rose-700';
             }
         }
 
         async function confirmBulkStudentImport() {
-            if (!pendingBulkStudents.length) {
-                showToast('Preview a valid learner file before importing.', 'error');
+            if (!pendingBulkStudents.length || !bulkStudentImportValid) {
+                showToast('Correct the learner import errors and run the preview checks again.', 'error');
                 return;
             }
+            const warningCount = pendingBulkDiagnostics.filter(item => item.severity === 'warning').length;
+            if (warningCount && !window.confirm(`The preflight check found ${warningCount} warning(s). Possible duplicate names will not be merged automatically. Continue with the import?`)) return;
             const status = document.getElementById('bulk-student-status');
             const data = new FormData();
             data.append('action', 'bulk_import');
@@ -4455,6 +6080,9 @@ $csrfToken = ame_csrf_token();
                 const result = await response.json();
                 if (!response.ok || !result.success) throw new Error(result.message || 'Bulk learner import failed.');
                 pendingBulkStudents = [];
+                pendingBulkDiagnostics = [];
+                bulkStudentImportValid = false;
+                renderBulkStudentPreview();
                 status.textContent = result.message;
                 showToast(result.message, 'success');
                 await loadStudentsData();
@@ -4985,7 +6613,7 @@ $csrfToken = ame_csrf_token();
             const quote = value => `"${String(value ?? '').replace(/"/g, '""')}"`;
             const csv = [headers, ...records.map(record => headers.map(header => record[header] || ''))]
                 .map(row => row.map(quote).join(',')).join('\r\n');
-            const blob = new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8;' });
+            const blob = new Blob(['\uFEFFsep=,\r\n', csv], { type: 'text/csv;charset=utf-8;' });
             const url = URL.createObjectURL(blob);
             const link = document.createElement('a');
             link.href = url;
@@ -5368,6 +6996,7 @@ $csrfToken = ame_csrf_token();
             const form = document.getElementById('receipt-form');
             form.reset();
             select.value = String(scoped[0].id);
+            updateReceiptIncomeOptions();
             const today = new Date();
             const localToday = new Date(today.getTime() - today.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
             const dateInput = document.getElementById('receipt-date');
@@ -5434,6 +7063,23 @@ $csrfToken = ame_csrf_token();
                     ? 'e.g. Term 3 levy payment from parent'
                     : 'e.g. Repair of classroom roof';
             }
+        }
+
+        function updateReceiptIncomeOptions() {
+            const schoolId = document.getElementById('receipt-school')?.value || '';
+            const school = SCHOOLS.find(item => String(item.id) === schoolId);
+            const restrictedSchool = Boolean(school && (
+                ['AME-HS-01', 'AME-HS-02'].includes(school.code)
+                || String(school.code || '').startsWith('AME-PR-')
+            ));
+            const feeOption = [...(document.getElementById('receipt-type')?.options || [])].find(option => option.value === 'School Fees');
+            if (feeOption) {
+                feeOption.disabled = restrictedSchool;
+                if (restrictedSchool && feeOption.selected) {
+                    document.getElementById('receipt-type').value = 'School Levy';
+                }
+            }
+            document.getElementById('receipt-school-fee-policy')?.classList.toggle('hidden', !restrictedSchool);
         }
 
         async function submitLevyReceipt(e) {
@@ -5539,6 +7185,114 @@ $csrfToken = ame_csrf_token();
             renderAuditTable();
         }
 
+        async function loadSchoolIssues() {
+            const body = document.getElementById('school-issues-body');
+            const summary = document.getElementById('school-issues-summary');
+            if (!body || !summary) return;
+            const params = new URLSearchParams();
+            if (CURRENT_USER.isAdmin) params.set('school_id', document.getElementById('school-issue-school-filter')?.value || 'ALL');
+            body.innerHTML = `<tr><td colspan="${CURRENT_USER.isAdmin ? 8 : (CURRENT_USER.roleCode === 'PRINCIPAL' ? 7 : 6)}" class="px-4 py-5 text-slate-500">Loading school needs…</td></tr>`;
+            summary.textContent = 'Loading school needs…';
+            document.getElementById('school-issues-attention-overdue').textContent = '—';
+            document.getElementById('school-issues-attention-priority').textContent = '—';
+            document.getElementById('school-issues-attention-due-soon').textContent = '—';
+            try {
+                const query = params.toString();
+                const response = await fetch(appUrl(`api/school-issues.php${query ? `?${query}` : ''}`));
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'School needs could not be loaded.');
+                const issues = Array.isArray(result.issues) ? result.issues : [];
+                const staff = Array.isArray(result.staff) ? result.staff : [];
+                const attention = result.summary || {};
+                document.getElementById('school-issues-attention-overdue').textContent = Number(attention.overdue || 0).toLocaleString();
+                document.getElementById('school-issues-attention-priority').textContent = Number(attention.high_priority || 0).toLocaleString();
+                document.getElementById('school-issues-attention-due-soon').textContent = Number(attention.due_soon || 0).toLocaleString();
+                const canManageIssues = CURRENT_USER.isAdmin || CURRENT_USER.roleCode === 'PRINCIPAL';
+                body.innerHTML = issues.length ? issues.map(issue => {
+                    const schoolStaff = staff.filter(member => Number(member.school_id) === Number(issue.school_id));
+                    const ownerOptions = schoolStaff.map(member => `<option value="${Number(member.id)}" ${Number(member.id) === Number(issue.owner_staff_member_id) ? 'selected' : ''}>${escapeHTML(`${member.first_name} ${member.last_name} (${member.staff_number})`)}</option>`).join('');
+                    const category = String(issue.category || '').replace(/_/g, ' ');
+                    const priorities = ['low', 'normal', 'high', 'urgent'];
+                    const priority = priorities.includes(String(issue.priority)) ? String(issue.priority) : 'normal';
+                    const priorityStyles = {
+                        low: 'border-slate-200 bg-slate-100 text-slate-700',
+                        normal: 'border-sky-200 bg-sky-50 text-sky-800',
+                        high: 'border-amber-200 bg-amber-100 text-amber-900',
+                        urgent: 'border-rose-200 bg-rose-100 text-rose-900'
+                    };
+                    const priorityLabel = priority.charAt(0).toUpperCase() + priority.slice(1);
+                    const priorityOptions = priorities.map(value => `<option value="${value}" ${priority === value ? 'selected' : ''}>${value.charAt(0).toUpperCase() + value.slice(1)}</option>`).join('');
+                    const isOverdue = issue.is_overdue === true;
+                    return `<tr>
+                        ${CURRENT_USER.isAdmin ? `<td class="px-4 py-3 font-semibold">${escapeHTML(issue.school_name)}</td>` : ''}
+                        <td class="px-4 py-3"><div class="font-semibold">${escapeHTML(issue.title)}</div><div class="text-[10px] capitalize text-amber-700">${escapeHTML(category)}</div><p class="mt-1 max-w-xs whitespace-normal text-slate-600">${escapeHTML(issue.description)}</p><p class="mt-1 text-[10px] text-slate-400">Reported by ${escapeHTML(issue.reporter_name)}</p></td>
+                        <td class="px-4 py-3">${canManageIssues
+                            ? `<select data-issue-priority="${Number(issue.id)}" class="rounded border border-slate-300 bg-white px-2 py-1 text-xs">${priorityOptions}</select>`
+                            : `<span class="inline-flex rounded-full border px-2 py-1 text-[10px] font-bold ${priorityStyles[priority]}">${priorityLabel}</span>`}</td>
+                        ${canManageIssues ? `<td class="px-4 py-3"><textarea data-issue-next-action="${Number(issue.id)}" maxlength="1000" rows="2" class="w-48 rounded border border-slate-300 px-2 py-1">${escapeHTML(issue.next_action || '')}</textarea></td>` : `<td class="px-4 py-3">${escapeHTML(issue.next_action || 'Not assigned yet')}</td>`}
+                        ${canManageIssues ? `<td class="px-4 py-3"><select data-issue-owner="${Number(issue.id)}" class="max-w-44 rounded border border-slate-300 bg-white px-2 py-1"><option value="">Unassigned</option>${ownerOptions}</select></td>` : `<td class="px-4 py-3">${escapeHTML(issue.owner_name || 'Unassigned')}</td>`}
+                        ${canManageIssues ? `<td class="px-4 py-3"><input data-issue-due="${Number(issue.id)}" type="date" value="${escapeHTML(issue.due_date || '')}" class="rounded border ${isOverdue ? 'border-rose-300 bg-rose-50 text-rose-900' : 'border-slate-300'} px-2 py-1">${isOverdue ? '<div class="mt-1 text-[10px] font-bold text-rose-700">Overdue</div>' : ''}</td>` : `<td class="px-4 py-3"><span class="${isOverdue ? 'font-bold text-rose-700' : ''}">${escapeHTML(issue.due_date || '—')}</span>${isOverdue ? '<div class="mt-1 text-[10px] font-bold text-rose-700">Overdue</div>' : ''}</td>`}
+                        ${canManageIssues ? `<td class="px-4 py-3"><select data-issue-status="${Number(issue.id)}" class="rounded border border-slate-300 bg-white px-2 py-1"><option value="open" ${issue.status === 'open' ? 'selected' : ''}>Open</option><option value="in_progress" ${issue.status === 'in_progress' ? 'selected' : ''}>In progress</option><option value="resolved" ${issue.status === 'resolved' ? 'selected' : ''}>Resolved</option><option value="closed" ${issue.status === 'closed' ? 'selected' : ''}>Closed</option></select></td>` : `<td class="px-4 py-3"><span class="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-bold">${escapeHTML(String(issue.status || '').replace(/_/g, ' '))}</span></td>`}
+                        ${canManageIssues ? `<td class="px-4 py-3"><button type="button" onclick="updateSchoolIssue(${Number(issue.id)})" class="rounded bg-ame-green px-2.5 py-1.5 text-[10px] font-bold text-white">Save follow-up</button></td>` : ''}
+                    </tr>`;
+                }).join('') : `<tr><td colspan="${CURRENT_USER.isAdmin ? 8 : (canManageIssues ? 7 : 6)}" class="px-4 py-5 text-slate-500">No school needs are recorded for this scope.</td></tr>`;
+                summary.textContent = `${issues.length} need(s) · ${issues.filter(issue => ['open', 'in_progress'].includes(issue.status)).length} require follow-up`;
+            } catch (error) {
+                const message = error instanceof Error ? error.message : 'School needs could not be loaded.';
+                summary.textContent = message;
+                body.innerHTML = `<tr><td colspan="${CURRENT_USER.isAdmin ? 8 : (CURRENT_USER.roleCode === 'PRINCIPAL' ? 7 : 6)}" class="px-4 py-5 text-rose-700">${escapeHTML(message)}</td></tr>`;
+            }
+        }
+
+        async function createSchoolIssue(event) {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const status = document.getElementById('school-issue-create-status');
+            const data = new FormData(form);
+            data.append('action', 'create');
+            status.textContent = 'Saving issue…';
+            try {
+                const response = await fetch(appUrl('api/school-issues.php'), {
+                    method: 'POST',
+                    headers: { 'X-CSRF-Token': CSRF_TOKEN },
+                    body: data
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'The issue could not be saved.');
+                form.reset();
+                status.textContent = result.message;
+                showToast(result.message, 'success');
+                await loadSchoolIssues();
+            } catch (error) {
+                status.textContent = error.message || 'The issue could not be saved.';
+                showToast(status.textContent, 'error');
+            }
+        }
+
+        async function updateSchoolIssue(issueId) {
+            const data = new FormData();
+            data.append('action', 'update');
+            data.append('issue_id', String(issueId));
+            data.append('status', document.querySelector(`[data-issue-status="${issueId}"]`)?.value || 'open');
+            data.append('priority', document.querySelector(`[data-issue-priority="${issueId}"]`)?.value || 'normal');
+            data.append('owner_staff_member_id', document.querySelector(`[data-issue-owner="${issueId}"]`)?.value || '');
+            data.append('next_action', document.querySelector(`[data-issue-next-action="${issueId}"]`)?.value.trim() || '');
+            data.append('due_date', document.querySelector(`[data-issue-due="${issueId}"]`)?.value || '');
+            try {
+                const response = await fetch(appUrl('api/school-issues.php'), {
+                    method: 'POST',
+                    headers: { 'X-CSRF-Token': CSRF_TOKEN },
+                    body: data
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'The issue follow-up could not be updated.');
+                showToast(result.message, 'success');
+                await loadSchoolIssues();
+            } catch (error) {
+                showToast(error.message || 'The issue follow-up could not be updated.', 'error');
+            }
+        }
+
         async function loadFacilities() {
             const list = document.getElementById('facilities-list');
             if (!list) return;
@@ -5596,7 +7350,7 @@ $csrfToken = ame_csrf_token();
                     facility.photos.map(photo => photo.original_filename).join('; ')
                 ]));
             });
-            const content = '\uFEFF' + rows.map(row => row.map(escapeCsv).join(',')).join('\r\n');
+            const content = '\uFEFFsep=,\r\n' + rows.map(row => row.map(escapeCsv).join(',')).join('\r\n');
             const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
             const link = document.createElement('a');
             const selectedSchool = document.getElementById('facility-school-filter')?.value || 'ALL';
@@ -6010,14 +7764,80 @@ $csrfToken = ame_csrf_token();
             `;
         }
 
+        function loadReportPanelData(panelId) {
+            switch (panelId) {
+                case 'termly-school-reports':
+                    loadSchoolTermReports();
+                    break;
+                case 'financial-activity':
+                    loadReportsFinanceAnalytics();
+                    break;
+                case 'class-assessments':
+                    loadHierarchyClassData();
+                    break;
+                case 'principal-command-center':
+                    loadPrincipalCommandCenter();
+                    break;
+                case 'student-report-cards':
+                    loadReportCards();
+                    break;
+            }
+        }
+
+        function updateReportPanelVisibility() {
+            const options = Array.from(document.querySelectorAll('[data-report-section-option]'));
+            const selectedPanels = new Set(options.filter(option => option.checked).map(option => option.value));
+            document.querySelectorAll('[data-report-panel]').forEach(panel => {
+                panel.classList.toggle('hidden', !selectedPanels.has(panel.dataset.reportPanel));
+            });
+            const school = DATABASE_SCHOOLS.find(item => item.code === CURRENT_USER.schoolCode);
+            if (school) {
+                document.querySelectorAll('[data-report-school-letterhead]').forEach(header => {
+                    if (!header.innerHTML) header.innerHTML = schoolReportLetterheadMarkup(school);
+                });
+            }
+
+            const status = document.getElementById('reports-selection-status');
+            if (status) {
+                status.textContent = selectedPanels.size
+                    ? `${selectedPanels.size} of ${options.length} report sections selected.`
+                    : 'No report sections selected.';
+            }
+        }
+
+        function toggleReportPanel(option) {
+            if (!option.checked && option.value === 'financial-activity') {
+                closeFinanceMonthTransactions(false);
+            }
+            updateReportPanelVisibility();
+            if (option.checked) loadReportPanelData(option.value);
+        }
+
+        function showAllReportPanels() {
+            const options = Array.from(document.querySelectorAll('[data-report-section-option]'));
+            const newlySelected = options.filter(option => !option.checked);
+            options.forEach(option => { option.checked = true; });
+            updateReportPanelVisibility();
+            newlySelected.forEach(option => loadReportPanelData(option.value));
+        }
+
+        function clearReportPanels() {
+            const options = Array.from(document.querySelectorAll('[data-report-section-option]'));
+            if (options.some(option => option.value === 'financial-activity' && option.checked)) {
+                closeFinanceMonthTransactions(false);
+            }
+            options.forEach(option => { option.checked = false; });
+            updateReportPanelVisibility();
+        }
+
         // 9. NAVIGATION, SEARCH & HELPERS
         function switchTab(tabId) {
             const roleTabs = {
-                system_admin: ['dashboard', 'gis', 'schools', 'students', 'staff', 'finance', 'meetings', 'infrastructure', 'discipline', 'timetable', 'reports', 'documents', 'audit', 'users'],
-                principal: ['dashboard', 'gis', 'schools', 'students', 'staff', 'finance', 'meetings', 'infrastructure', 'discipline', 'timetable', 'reports', 'documents', 'audit', 'users'],
-                bursar: ['dashboard', 'finance', 'reports', 'documents'],
-                secretary: ['dashboard', 'schools', 'students', 'meetings', 'staff', 'reports', 'documents'],
-                teacher: ['dashboard', 'my-class', 'class-list', 'attendance', 'discipline', 'timetable', 'meetings', 'documents']
+                system_admin: ['dashboard', 'gis', 'schools', 'students', 'staff', 'finance', 'meetings', 'infrastructure', 'school-issues', 'discipline', 'timetable', 'reports', 'documents', 'audit', 'users'],
+                principal: ['dashboard', 'gis', 'schools', 'students', 'staff', 'finance', 'meetings', 'infrastructure', 'school-issues', 'discipline', 'timetable', 'reports', 'documents', 'audit', 'users'],
+                bursar: ['dashboard', 'finance', 'reports', 'documents', 'school-issues'],
+                secretary: ['dashboard', 'schools', 'students', 'meetings', 'staff', 'reports', 'documents', 'school-issues'],
+                teacher: ['dashboard', 'my-class', 'class-list', 'attendance', 'discipline', 'timetable', 'meetings', 'documents', 'school-issues']
             };
             if (!(roleTabs[currentRole] || ['dashboard']).includes(tabId)) {
                 showToast('This section is not available for your position.', 'error');
@@ -6046,6 +7866,7 @@ $csrfToken = ame_csrf_token();
                 staff: 'Staff Directory',
                 finance: 'Finance & Levies',
                 infrastructure: 'Infrastructure & Facilities',
+                'school-issues': 'School Needs & Follow-up',
                 discipline: 'Disciplinary cases',
                 timetable: CURRENT_USER.roleCode === 'TEACHER' ? 'My timetable' : 'Teacher timetable',
                 reports: 'Reports & Analytics',
@@ -6070,6 +7891,9 @@ $csrfToken = ame_csrf_token();
             }
             if (tabId === 'infrastructure') {
                 loadFacilities();
+            }
+            if (tabId === 'school-issues') {
+                loadSchoolIssues();
             }
             if (tabId === 'meetings') {
                 loadSchoolMeetings();
@@ -6096,15 +7920,9 @@ $csrfToken = ame_csrf_token();
             if (tabId === 'finance') {
                 renderFinanceLedger();
                 loadFinanceReport();
+                loadLearnerFinance();
                 if (CURRENT_USER.isAdmin) loadAdminReceiptHistory();
             }
-            if (tabId === 'reports') {
-                loadReportsFinanceAnalytics();
-                loadHierarchyClassData();
-                loadReportCards();
-                loadPrincipalCommandCenter();
-            }
-
             // Close mobile drawer if open
             const sidebar = document.getElementById('sidebar');
             const backdrop = document.getElementById('sidebar-backdrop');
@@ -6428,6 +8246,61 @@ $csrfToken = ame_csrf_token();
             }
         }
 
+        function schoolReportLetterheadMarkup(school) {
+            const name = school?.name || school?.school_name || 'School';
+            const code = school?.code || school?.school_code || '';
+            const postalAddress = school?.postalAddress || school?.school_postal_address || school?.postal_address || '';
+            const phone = school?.phone || school?.school_phone || '';
+            const email = school?.email || school?.school_email || '';
+            const faxCellPhone = school?.faxCellPhone || school?.school_fax_cell_phone || '';
+            const emblemUrl = school?.emblemUrl || school?.school_emblem_url || school?.emblem_url || '';
+            const initials = String(name).split(/\s+/).filter(Boolean).map(part => part[0]).join('').slice(0, 4);
+            return `<header class="school-report-letterhead mb-4 flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4">
+                <div class="school-report-letterhead-copy min-w-[220px] flex-1">
+                    <h1 class="font-heading text-xl font-bold uppercase text-emerald-900">${escapeHTML(name)}</h1>
+                    ${code ? `<p class="school-report-code text-[10px] text-slate-500">${escapeHTML(code)}</p>` : ''}
+                    <p class="mt-1 text-xs text-slate-700">${escapeHTML(postalAddress || 'Postal address not recorded')}</p>
+                    <p class="mt-1 text-xs text-slate-700">Phone: ${escapeHTML(phone || 'Not recorded')}${faxCellPhone ? ` · Fax / cell: ${escapeHTML(faxCellPhone)}` : ''}</p>
+                    <p class="mt-1 text-xs text-slate-700">Email: ${email ? `<a class="text-blue-700 underline" href="mailto:${escapeHTML(email)}">${escapeHTML(email)}</a>` : 'Not recorded'}</p>
+                </div>
+                ${emblemUrl
+                    ? `<img class="school-report-emblem h-28 w-40 object-contain" src="${escapeHTML(emblemUrl)}" alt="${escapeHTML(name)} emblem">`
+                    : `<div class="school-report-emblem-placeholder flex h-28 w-40 flex-col items-center justify-center bg-slate-100 text-lg font-bold text-slate-700" role="img" aria-label="${escapeHTML(name)} emblem not supplied">${escapeHTML(initials || 'AME')}<small class="text-[10px] font-normal">Emblem not supplied</small></div>`}
+            </header>`;
+        }
+
+        function writeSchoolReportPrintDocument(title, content) {
+            const printWindow = window.open('', '_blank');
+            if (!printWindow) {
+                showToast('Allow pop-ups to print or save this report as PDF.', 'error');
+                return false;
+            }
+            printWindow.document.write(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHTML(title)}</title><style>
+                body{font-family:Arial,sans-serif;color:#172b3a;margin:24px;font-size:12px;line-height:1.45}
+                .school-report-letterhead{display:grid;grid-template-columns:1fr 180px;gap:24px;align-items:start;border-bottom:2px solid #d8e2dc;padding:0 0 18px;margin:0 0 20px}
+                .school-report-letterhead h1{font-family:Georgia,serif;color:#28613b;font-size:25px;margin:0 0 8px;text-transform:uppercase}
+                .school-report-letterhead p{margin:4px 0;font-size:13px}
+                .school-report-letterhead a{color:#1473c9}
+                .school-report-code{font-size:10px!important;color:#64748b}
+                .school-report-emblem{width:180px;height:135px;object-fit:contain;justify-self:end}
+                .school-report-emblem-placeholder{width:180px;height:110px;display:flex;flex-direction:column;justify-content:center;align-items:center;background:#f1f5f9;color:#334155;font-weight:bold;font-size:24px}
+                .school-report-emblem-placeholder small{font-size:10px;font-weight:normal}
+                h2{font-size:18px;margin:0 0 10px}h3,h4,h5{break-after:avoid}
+                section{border:1px solid #cbd5e1;border-radius:6px;overflow:hidden;margin:12px 0;break-inside:avoid}
+                p{line-height:1.5}table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid #e2e8f0;padding:7px;text-align:left}
+                th{font-size:10px;text-transform:uppercase}dl{display:grid;grid-template-columns:1fr auto;gap:8px 18px;padding:12px;margin:0}dt{color:#64748b}dd{margin:0;font-weight:bold;text-align:right}
+                .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.lg\\\\:grid-cols-2{grid-template-columns:repeat(2,1fr)}
+                .rounded-lg{border-radius:6px}.border{border:1px solid #cbd5e1}.p-3{padding:10px}.p-4{padding:14px}
+                .text-slate-500{color:#64748b}.text-ame-navy{color:#17324d}.font-bold,.font-semibold{font-weight:bold}.text-lg{font-size:17px}
+                .mt-1{margin-top:5px}.mb-2{margin-bottom:8px}.whitespace-pre-wrap{white-space:pre-wrap}
+                @media print{body{margin:12mm}.school-report-letterhead{break-inside:avoid}}
+            </style></head><body>${content}</body></html>`);
+            printWindow.document.close();
+            printWindow.focus();
+            window.setTimeout(() => printWindow.print(), 350);
+            return true;
+        }
+
         let reportsFinanceChart = null;
         let reportsFinanceRequestId = 0;
         let REPORTS_FINANCE_DATA = null;
@@ -6568,12 +8441,12 @@ $csrfToken = ame_csrf_token();
             loadFinanceMonthTransactions();
         }
 
-        function closeFinanceMonthTransactions() {
+        function closeFinanceMonthTransactions(restoreFocus = true) {
             const modal = document.getElementById('finance-month-transactions-modal');
             if (!modal) return;
             modal.classList.add('hidden');
             modal.classList.remove('flex');
-            if (financeMonthTrigger && typeof financeMonthTrigger.focus === 'function') financeMonthTrigger.focus();
+            if (restoreFocus && financeMonthTrigger && typeof financeMonthTrigger.focus === 'function') financeMonthTrigger.focus();
             financeMonthTrigger = null;
         }
 
@@ -6646,6 +8519,308 @@ $csrfToken = ame_csrf_token();
             }
         }
 
+        async function fetchSchoolEmblemDataUrl(school) {
+            if (!school.emblemUrl) return null;
+            const response = await fetch(school.emblemUrl);
+            if (!response.ok) throw new Error(`The emblem for ${school.name} could not be loaded.`);
+            const image = await response.blob();
+            return await new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(reader.result);
+                reader.onerror = () => reject(new Error(`The emblem for ${school.name} could not be prepared for the PDF.`));
+                reader.readAsDataURL(image);
+            });
+        }
+
+        function getReportExportCriteria() {
+            const year = Number(document.getElementById('report-export-year')?.value);
+            const term = Number(document.getElementById('report-export-term')?.value);
+            const schoolCode = CURRENT_USER.isAdmin
+                ? (document.getElementById('report-export-school')?.value || 'ALL')
+                : (CURRENT_USER.schoolCode || '');
+            if (!Number.isInteger(year) || year < 2000 || year > 2100 || ![1, 2, 3].includes(term)) {
+                throw new Error('Choose a valid academic year and term before exporting.');
+            }
+            if (!schoolCode) throw new Error('This account is not assigned to a school.');
+            return { year, term, schoolCode };
+        }
+
+        async function downloadInstitutionTermlyProfile() {
+            if (!window.jspdf?.jsPDF) {
+                showToast('PDF download library could not be loaded.', 'error');
+                return;
+            }
+            let criteria;
+            try {
+                criteria = getReportExportCriteria();
+                if (criteria.schoolCode === 'ALL') throw new Error('Choose one school to export its institution profile.');
+            } catch (error) {
+                showToast(error instanceof Error ? error.message : 'Choose a school, academic year, and term.', 'error');
+                return;
+            }
+
+            try {
+                const params = new URLSearchParams({
+                    type: 'school_overview',
+                    year: String(criteria.year),
+                    term: String(criteria.term),
+                    school: criteria.schoolCode
+                });
+                const response = await fetch(appUrl(`api/report.php?${params}`));
+                const report = await response.json();
+                if (!response.ok || !report.success) throw new Error(report.message || 'The institution profile could not be loaded.');
+
+                const { jsPDF } = window.jspdf;
+                const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+                const margin = 14;
+                const pageWidth = pdf.internal.pageSize.getWidth();
+                const pageHeight = pdf.internal.pageSize.getHeight();
+                const school = {
+                    name: report.school.name,
+                    code: report.school.code,
+                    postalAddress: report.school.postal_address,
+                    phone: report.school.phone,
+                    email: report.school.email,
+                    faxCellPhone: report.school.fax_cell_phone,
+                    emblemUrl: report.school.emblem_url
+                };
+                const emblem = await fetchSchoolEmblemDataUrl(school);
+                const title = 'Institution Termly Profile';
+                let y = 0;
+                const drawPageHeader = () => {
+                    y = 13;
+                    const textWidth = 135;
+                    const writeHeaderLine = (text, size, bold, color) => {
+                        pdf.setFontSize(size);
+                        pdf.setFont(undefined, bold ? 'bold' : 'normal');
+                        if (color) pdf.setTextColor(...color);
+                        const lines = pdf.splitTextToSize(String(text), textWidth);
+                        pdf.text(lines, margin, y);
+                        y += lines.length * (size * 0.38 + 0.5);
+                    };
+                    writeHeaderLine(school.name, 16, true, [40, 97, 59]);
+                    writeHeaderLine(`School code: ${school.code}`, 8, false, [90, 100, 110]);
+                    writeHeaderLine(school.postalAddress || 'Postal address: Not recorded', 9, false);
+                    writeHeaderLine(`Phone: ${school.phone || 'Not recorded'}${school.faxCellPhone ? ` · Fax / cell: ${school.faxCellPhone}` : ''}`, 9, false);
+                    writeHeaderLine(`Email: ${school.email || 'Not recorded'}`, 9, false);
+                    if (emblem) {
+                        pdf.addImage(emblem, 'PNG', pageWidth - margin - 34, 12, 34, 32);
+                    } else {
+                        pdf.setDrawColor(190);
+                        pdf.rect(pageWidth - margin - 38, 12, 38, 32);
+                        pdf.setFontSize(7);
+                        pdf.text('Emblem not supplied', pageWidth - margin - 36, 30);
+                    }
+                    y += 2;
+                    writeHeaderLine(title, 12, true, [23, 50, 77]);
+                    writeHeaderLine(`Academic year ${report.year} · Term ${report.term} · Generated ${new Date().toLocaleDateString()}`, 9, false);
+                    pdf.setDrawColor(190);
+                    pdf.line(margin, y + 1, pageWidth - margin, y + 1);
+                    y += 7;
+                    pdf.setTextColor(25, 35, 45);
+                };
+                const sectionTitle = section => {
+                    pdf.setFontSize(10);
+                    pdf.setFont(undefined, 'bold');
+                    pdf.setTextColor(23, 50, 77);
+                    pdf.text(section, margin, y);
+                    y += 5;
+                };
+                const addSection = (section, rows) => {
+                    if (y + 12 > pageHeight - margin) {
+                        pdf.addPage();
+                        drawPageHeader();
+                    }
+                    sectionTitle(section);
+                    const displayRows = rows.length ? rows : ['No records have been recorded.'];
+                    displayRows.forEach(row => {
+                        const lines = pdf.splitTextToSize(String(row), pageWidth - margin * 2);
+                        const rowHeight = lines.length * 4.5 + 2;
+                        if (y + rowHeight > pageHeight - margin) {
+                            pdf.addPage();
+                            drawPageHeader();
+                            sectionTitle(`${section} (continued)`);
+                        }
+                        pdf.setFont(undefined, 'normal');
+                        pdf.setFontSize(9);
+                        pdf.text(lines, margin, y);
+                        y += rowHeight;
+                    });
+                    y += 3;
+                };
+
+                drawPageHeader();
+                const learners = report.learners || {};
+                const staff = report.staff || {};
+                const finance = report.finance || {};
+                const assessment = report.assessment || {};
+                const attendance = report.attendance || {};
+                const teacherCount = Number(staff.teaching || 0);
+                const activeLearners = Number(learners.active || 0);
+                const learnerTeacherRatio = teacherCount > 0
+                    ? `${(activeLearners / teacherCount).toFixed(1)} learners per teaching staff member`
+                    : 'No active teaching staff recorded';
+                const money = value => `E${Number(value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+                addSection('Institution snapshot', [
+                    `Active learners: ${activeLearners.toLocaleString()}`,
+                    `Learners enrolled this term: ${Number(learners.enrolled_this_term || 0).toLocaleString()}`,
+                    `Teaching staff: ${teacherCount.toLocaleString()}`,
+                    `Non-teaching staff: ${Number(staff.non_teaching || 0).toLocaleString()}`,
+                    `Learner-to-teaching-staff ratio: ${learnerTeacherRatio}`,
+                    `Attendance rate: ${attendance.rate === null ? 'No attendance recorded' : `${Number(attendance.rate).toFixed(1)}%`}`,
+                    `Average assessment mark: ${assessment.average_mark === null ? 'No marks recorded' : `${Number(assessment.average_mark).toFixed(1)}%`}`,
+                    `Disciplinary cases this term: ${Number(report.disciplinary_cases || 0).toLocaleString()}`
+                ]);
+                addSection('Educator qualifications', (report.staff_qualifications || [])
+                    .map(item => `${item.qualification}: ${Number(item.total || 0).toLocaleString()} educator(s)`));
+                addSection('Class enrolment submissions', (report.class_reports || [])
+                    .map(item => `${item.class_name || 'Class not recorded'} · ${item.subject || 'Subject not recorded'} · ${item.teacher || 'Teacher not recorded'} · ${Number(item.student_count || 0).toLocaleString()} learners`));
+                addSection('Facility audit', (report.facilities || [])
+                    .map(item => `${item.facility_type || 'Facility'} · ${String(item.condition_status || 'unknown').replace(/_/g, ' ')} · ${Number(item.total || 0).toLocaleString()}`));
+                addSection('Financial summary', [
+                    `Money in: ${money(finance.income)}`,
+                    `Money out: ${money(finance.expenditure)}`,
+                    `Net movement: ${money(finance.net)}`,
+                    `Recorded transactions: ${Number(finance.transactions || 0).toLocaleString()}`
+                ]);
+
+                const totalPages = pdf.internal.getNumberOfPages();
+                for (let page = 1; page <= totalPages; page++) {
+                    pdf.setPage(page);
+                    pdf.setFontSize(8);
+                    pdf.setTextColor(100);
+                    pdf.text(`Page ${page} of ${totalPages}`, pageWidth - margin, pageHeight - 7, { align: 'right' });
+                }
+                const schoolSlug = school.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'school';
+                pdf.save(`institution-termly-profile-${schoolSlug}-${report.year}-term-${report.term}.pdf`);
+                showToast('Institution termly profile exported.', 'success');
+            } catch (error) {
+                showToast(error instanceof Error ? error.message : 'The institution profile could not be exported.', 'error');
+            }
+        }
+
+        async function downloadInstitutionFinancialLedger() {
+            if (!window.ExcelJS?.Workbook) {
+                showToast('Excel export library could not be loaded. Refresh the page and try again.', 'error');
+                return;
+            }
+            let criteria;
+            try {
+                criteria = getReportExportCriteria();
+            } catch (error) {
+                showToast(error instanceof Error ? error.message : 'Choose a school, academic year, and term.', 'error');
+                return;
+            }
+
+            try {
+                const params = new URLSearchParams({
+                    type: 'finance',
+                    period: 'term',
+                    year: String(criteria.year),
+                    term: String(criteria.term),
+                    school: criteria.schoolCode
+                });
+                const response = await fetch(appUrl(`api/report.php?${params}`));
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'The financial ledger could not be loaded.');
+                const selectedSchools = criteria.schoolCode === 'ALL'
+                    ? DATABASE_SCHOOLS
+                    : DATABASE_SCHOOLS.filter(school => school.code === criteria.schoolCode);
+                if (!selectedSchools.length) throw new Error('No school profiles are available for this ledger export.');
+                const rowsBySchool = new Map(selectedSchools.map(school => [school.code, []]));
+                (Array.isArray(result.rows) ? result.rows : []).forEach(row => {
+                    const schoolRows = rowsBySchool.get(row.school_code);
+                    if (!schoolRows) throw new Error(`School profile not found for ${row.school || row.school_code}.`);
+                    schoolRows.push(row);
+                });
+
+                const workbook = new window.ExcelJS.Workbook();
+                workbook.creator = CURRENT_USER.name || 'AME School Management System';
+                workbook.subject = `Term ${criteria.term} financial ledger ${criteria.year}`;
+                workbook.title = 'Income, Expenditure & Levy Ledger';
+                workbook.created = new Date();
+                for (const school of selectedSchools) {
+                    const rows = rowsBySchool.get(school.code);
+                    const safeBaseName = school.name.replace(/[\[\]:*?\/\\]/g, '').slice(0, 31) || 'School';
+                    let sheetName = safeBaseName;
+                    let suffix = 2;
+                    while (workbook.getWorksheet(sheetName)) {
+                        const suffixText = ` ${suffix++}`;
+                        sheetName = `${safeBaseName.slice(0, 31 - suffixText.length)}${suffixText}`;
+                    }
+                    const sheet = workbook.addWorksheet(sheetName);
+                    sheet.columns = [
+                        { width: 15 }, { width: 17 }, { width: 24 }, { width: 48 },
+                        { width: 16 }, { width: 12 }, { width: 24 }, { width: 4 }
+                    ];
+                    for (let row = 1; row <= 5; row++) sheet.mergeCells(`A${row}:F${row}`);
+                    sheet.getCell('A1').value = school.name;
+                    sheet.getCell('A2').value = `School code: ${school.code}`;
+                    sheet.getCell('A3').value = `Postal address: ${school.postalAddress || 'Not recorded'}`;
+                    sheet.getCell('A4').value = `Phone: ${school.phone || 'Not recorded'}${school.faxCellPhone ? ` · Fax / cell: ${school.faxCellPhone}` : ''}`;
+                    sheet.getCell('A5').value = `Email: ${school.email || 'Not recorded'}`;
+                    sheet.getCell('A7').value = 'Income, Expenditure & Levy Ledger';
+                    sheet.getCell('A8').value = `Academic year ${criteria.year} · Term ${criteria.term}`;
+                    const income = rows.reduce((total, row) => total + (row.transaction_type === 'income' ? Number(row.amount || 0) : 0), 0);
+                    const expenditure = rows.reduce((total, row) => total + (row.transaction_type === 'expenditure' ? Number(row.amount || 0) : 0), 0);
+                    sheet.getCell('A9').value = 'Money in';
+                    sheet.getCell('B9').value = income;
+                    sheet.getCell('C9').value = 'Money out';
+                    sheet.getCell('D9').value = expenditure;
+                    sheet.getCell('E9').value = 'Net movement';
+                    sheet.getCell('F9').value = income - expenditure;
+                    sheet.getRow(11).values = ['Date', 'Type', 'Category', 'Description', 'Amount', 'Currency', 'Reference'];
+                    sheet.getRow(11).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+                    sheet.getRow(11).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF17324D' } };
+                    if (rows.length) {
+                        rows.forEach(row => sheet.addRow([
+                            row.transaction_date || '',
+                            row.transaction_type === 'income' ? 'Money in' : 'Money out',
+                            row.category || 'Other',
+                            row.description || 'Description not recorded',
+                            Number(row.amount || 0),
+                            row.currency || '',
+                            row.reference_number || ''
+                        ]));
+                    } else {
+                        sheet.addRow(['No financial transactions recorded for this period.']);
+                    }
+                    sheet.getCell('A1').font = { name: 'Georgia', size: 16, bold: true, color: { argb: 'FF28613B' } };
+                    ['A2', 'A3', 'A4', 'A5'].forEach(cell => { sheet.getCell(cell).font = { size: 10, color: { argb: 'FF334155' } }; });
+                    sheet.getCell('A7').font = { size: 13, bold: true, color: { argb: 'FF17324D' } };
+                    sheet.getRow(9).font = { bold: true };
+                    sheet.getRow(9).getCell(2).numFmt = '"E"#,##0.00';
+                    sheet.getRow(9).getCell(4).numFmt = '"E"#,##0.00';
+                    sheet.getRow(9).getCell(6).numFmt = '"E"#,##0.00';
+                    for (let rowNumber = 12; rowNumber <= 11 + rows.length; rowNumber++) {
+                        sheet.getRow(rowNumber).getCell(5).numFmt = '"E"#,##0.00';
+                    }
+                    sheet.autoFilter = { from: 'A11', to: 'G11' };
+                    const emblem = await fetchSchoolEmblemDataUrl(school);
+                    if (emblem) {
+                        const imageId = workbook.addImage({ base64: emblem, extension: 'png' });
+                        sheet.addImage(imageId, { tl: { col: 6, row: 0 }, br: { col: 8, row: 5 } });
+                    } else {
+                        sheet.getCell('G1').value = 'School emblem not supplied';
+                    }
+                }
+
+                const buffer = await workbook.xlsx.writeBuffer();
+                const file = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+                const url = URL.createObjectURL(file);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = `financial-ledger-${criteria.schoolCode === 'ALL' ? 'all-schools' : selectedSchools[0].name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${criteria.year}-term-${criteria.term}.xlsx`;
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+                showToast('Financial ledger exported.', 'success');
+            } catch (error) {
+                showToast(error instanceof Error ? error.message : 'The financial ledger could not be exported.', 'error');
+            }
+        }
+
         async function downloadReportsFinancePdf() {
             if (!REPORTS_FINANCE_DATA) {
                 showToast('Load the finance report before downloading its PDF.', 'error');
@@ -6677,90 +8852,128 @@ $csrfToken = ame_csrf_token();
                 showToast(message, 'error');
                 return;
             }
-            const { jsPDF } = window.jspdf;
-            const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-            const margin = 12;
-            const pageWidth = pdf.internal.pageSize.getWidth();
-            const pageHeight = pdf.internal.pageSize.getHeight();
-            const headers = ['Full date', 'School', 'Type', 'Category', 'Description', 'Amount', 'Reference'];
-            const columns = [
-                { x: 12, width: 23 },
-                { x: 37, width: 28 },
-                { x: 67, width: 20 },
-                { x: 89, width: 27 },
-                { x: 118, width: 73 },
-                { x: 193, width: 34 },
-                { x: 229, width: 56 }
-            ];
-            let y = 15;
-            const termLabel = report.term > 0 ? `Term ${report.term}` : 'Full year';
-            const addPage = () => {
-                pdf.addPage();
-                y = 14;
-                pdf.setFontSize(8);
-                pdf.setFont(undefined, 'normal');
-                pdf.text(`School financial report · ${report.school} · ${termLabel} ${report.year}`, margin, y);
-                y += 8;
-                drawHeaders();
-            };
-            const drawHeaders = () => {
-                pdf.setFontSize(8);
-                pdf.setFont(undefined, 'bold');
-                headers.forEach((header, index) => pdf.text(header, columns[index].x, y));
-                y += 5;
-                pdf.setDrawColor(180);
-                pdf.line(margin, y, pageWidth - margin, y);
-                y += 4;
-                pdf.setFont(undefined, 'normal');
-            };
-            const money = (currency, amount) => `${currency || 'SZL'} ${Number(amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            try {
+                const selectedSchools = report.schoolCode === 'ALL'
+                    ? DATABASE_SCHOOLS
+                    : DATABASE_SCHOOLS.filter(school => school.code === report.schoolCode);
+                if (!selectedSchools.length) throw new Error('The school profile for this finance report could not be found.');
 
-            pdf.setFontSize(16);
-            pdf.setFont(undefined, 'bold');
-            pdf.text('School Financial Transactions', margin, y);
-            y += 7;
-            pdf.setFontSize(9);
-            pdf.setFont(undefined, 'normal');
-            pdf.text(`School: ${report.school} · Period: ${termLabel} ${report.year} · Generated: ${new Date().toLocaleDateString()}`, margin, y);
-            y += 6;
-            pdf.text(`Money in: E${Number(report.income || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}    Money out: E${Number(report.expenditure || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}    Net: E${(Number(report.income || 0) - Number(report.expenditure || 0)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}    Transactions: ${Number(report.count || 0)}`, margin, y);
-            y += 9;
-            drawHeaders();
+                const schoolGroups = new Map(selectedSchools.map(school => [school.code, []]));
+                transactionRows.forEach(row => {
+                    if (!schoolGroups.has(row.school_code)) {
+                        throw new Error(`The school profile for ${row.school || row.school_code} could not be found.`);
+                    }
+                    schoolGroups.get(row.school_code).push(row);
+                });
 
-            const rows = transactionRows;
-            rows.forEach(row => {
-                const values = [
-                    String(row.transaction_date || 'Date not recorded'),
-                    String(row.school || report.school),
-                    row.transaction_type === 'income' ? 'Money in' : 'Money out',
-                    String(row.category || 'Other'),
-                    String(row.description || 'Description not recorded'),
-                    money(row.currency, row.amount),
-                    String(row.reference_number || '—')
+                const { jsPDF } = window.jspdf;
+                const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+                const margin = 12;
+                const pageWidth = pdf.internal.pageSize.getWidth();
+                const pageHeight = pdf.internal.pageSize.getHeight();
+                const headers = ['Full date', 'School', 'Type', 'Category', 'Description', 'Amount', 'Reference'];
+                const columns = [
+                    { x: 12, width: 23 },
+                    { x: 37, width: 28 },
+                    { x: 67, width: 20 },
+                    { x: 89, width: 27 },
+                    { x: 118, width: 73 },
+                    { x: 193, width: 34 },
+                    { x: 229, width: 56 }
                 ];
-                const wrapped = values.map((value, index) => pdf.splitTextToSize(value, columns[index].width));
-                const rowHeight = Math.max(...wrapped.map(lines => lines.length)) * 4 + 3;
-                if (y + rowHeight > pageHeight - 12) addPage();
-                wrapped.forEach((lines, index) => pdf.text(lines, columns[index].x, y));
-                y += rowHeight;
-                pdf.setDrawColor(225);
-                pdf.line(margin, y - 1, pageWidth - margin, y - 1);
-            });
-            if (rows.length === 0) {
-                pdf.setFontSize(9);
-                pdf.text('No financial transactions were recorded for this period.', margin, y);
-            }
+                const termLabel = report.term > 0 ? `Term ${report.term}` : 'Full year';
+                const money = (currency, amount) => `${currency || 'SZL'} ${Number(amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+                const drawHeaders = y => {
+                    pdf.setFontSize(8);
+                    pdf.setFont(undefined, 'bold');
+                    headers.forEach((header, index) => pdf.text(header, columns[index].x, y));
+                    y += 5;
+                    pdf.setDrawColor(180);
+                    pdf.line(margin, y, pageWidth - margin, y);
+                    pdf.setFont(undefined, 'normal');
+                    return y + 4;
+                };
+                const drawSchoolHeader = async (school, rows) => {
+                    const income = rows.reduce((total, row) => total + (row.transaction_type === 'income' ? Number(row.amount || 0) : 0), 0);
+                    const expenditure = rows.reduce((total, row) => total + (row.transaction_type === 'expenditure' ? Number(row.amount || 0) : 0), 0);
+                    const logo = await fetchSchoolEmblemDataUrl(school);
+                    let y = 13;
+                    const textWidth = 226;
+                    const writeHeaderLine = (text, size, bold) => {
+                        pdf.setFontSize(size);
+                        pdf.setFont(undefined, bold ? 'bold' : 'normal');
+                        const lines = pdf.splitTextToSize(text, textWidth);
+                        pdf.text(lines, margin, y);
+                        y += lines.length * (size * 0.38 + 0.5);
+                    };
+                    writeHeaderLine(school.name, 15, true);
+                    writeHeaderLine(`School code: ${school.code}`, 8, false);
+                    writeHeaderLine(school.postalAddress || 'Postal address: Not recorded', 9, false);
+                    writeHeaderLine(`Phone: ${school.phone || 'Not recorded'}${school.faxCellPhone ? ` · Fax / cell: ${school.faxCellPhone}` : ''}`, 9, false);
+                    writeHeaderLine(`Email: ${school.email || 'Not recorded'}`, 9, false);
+                    if (logo) {
+                        pdf.addImage(logo, 'PNG', pageWidth - margin - 28, 12, 28, 28);
+                    } else {
+                        pdf.setDrawColor(190);
+                        pdf.rect(pageWidth - margin - 36, 12, 36, 28);
+                        pdf.setFontSize(8);
+                        pdf.text('Emblem not supplied', pageWidth - margin - 34, 33);
+                    }
+                    y += 2;
+                    writeHeaderLine(`School Financial Transactions · ${termLabel} ${report.year} · Generated ${new Date().toLocaleDateString()}`, 10, true);
+                    writeHeaderLine(`Money in: E${income.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}    Money out: E${expenditure.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}    Net: E${(income - expenditure).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}    Transactions: ${rows.length.toLocaleString()}`, 9, false);
+                    return drawHeaders(y + 2);
+                };
 
-            const totalPages = pdf.internal.getNumberOfPages();
-            for (let page = 1; page <= totalPages; page++) {
-                pdf.setPage(page);
-                pdf.setFontSize(8);
-                pdf.setTextColor(100);
-                pdf.text(`Page ${page} of ${totalPages}`, pageWidth - margin, pageHeight - 6, { align: 'right' });
+                for (const [schoolIndex, school] of selectedSchools.entries()) {
+                    if (schoolIndex > 0) pdf.addPage();
+                    const rows = schoolGroups.get(school.code);
+                    let y = await drawSchoolHeader(school, rows);
+                    if (rows.length === 0) {
+                        pdf.setFontSize(9);
+                        pdf.text('No financial transactions were recorded for this period.', margin, y);
+                        continue;
+                    }
+                    for (const row of rows) {
+                        const values = [
+                            String(row.transaction_date || 'Date not recorded'),
+                            String(row.school || school.name),
+                            row.transaction_type === 'income' ? 'Money in' : 'Money out',
+                            String(row.category || 'Other'),
+                            String(row.description || 'Description not recorded'),
+                            money(row.currency, row.amount),
+                            String(row.reference_number || '—')
+                        ];
+                        const wrapped = values.map((value, index) => pdf.splitTextToSize(value, columns[index].width));
+                        const rowHeight = Math.max(...wrapped.map(lines => lines.length)) * 4 + 3;
+                        if (y + rowHeight > pageHeight - 12) {
+                            pdf.addPage();
+                            y = await drawSchoolHeader(school, rows);
+                        }
+                        wrapped.forEach((lines, index) => pdf.text(lines, columns[index].x, y));
+                        y += rowHeight;
+                        pdf.setDrawColor(225);
+                        pdf.line(margin, y - 1, pageWidth - margin, y - 1);
+                    }
+                }
+
+                const totalPages = pdf.internal.getNumberOfPages();
+                for (let page = 1; page <= totalPages; page++) {
+                    pdf.setPage(page);
+                    pdf.setFontSize(8);
+                    pdf.setTextColor(100);
+                    pdf.text(`Page ${page} of ${totalPages}`, pageWidth - margin, pageHeight - 6, { align: 'right' });
+                }
+                const schoolSlug = report.schoolCode === 'ALL'
+                    ? 'all-schools'
+                    : (selectedSchools[0].name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'school');
+                pdf.save(`financial-transactions-${schoolSlug}-${report.year}-term-${report.term || 'all'}.pdf`);
+                if (statusElement) statusElement.textContent = `PDF downloaded with ${transactionRows.length.toLocaleString()} transaction${transactionRows.length === 1 ? '' : 's'} across ${selectedSchools.length.toLocaleString()} school${selectedSchools.length === 1 ? '' : 's'} for ${termLabel} ${report.year}.`;
+            } catch (error) {
+                const message = error instanceof Error ? error.message : 'The finance PDF could not be prepared.';
+                if (statusElement) statusElement.textContent = message;
+                showToast(message, 'error');
             }
-            const schoolSlug = String(report.school).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'school';
-            pdf.save(`financial-transactions-${schoolSlug}-${report.year}-term-${report.term || 'all'}.pdf`);
-            if (statusElement) statusElement.textContent = `PDF downloaded with ${rows.length.toLocaleString()} transaction${rows.length === 1 ? '' : 's'} for ${termLabel} ${report.year}.`;
         }
 
         let SCHOOL_OVERVIEW_DATA = null;
@@ -6844,10 +9057,10 @@ $csrfToken = ame_csrf_token();
 
             container.innerHTML = `
                 <div class="space-y-4">
+                    ${schoolReportLetterheadMarkup(report.school)}
                     <div class="flex flex-wrap items-start justify-between gap-2 border-b border-slate-200 pb-3">
-                        <div><h4 class="font-heading text-lg font-bold text-ame-navy">${escapeHTML(report.school.name)}</h4>
-                        <p class="text-xs text-slate-500">${escapeHTML(report.school.code)} · ${escapeHTML(report.school.category || 'School')} · ${escapeHTML(report.school.region || 'Region not recorded')} · ${escapeHTML(report.school.constituency || 'Inkhundla not recorded')}</p></div>
-                        <span class="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">Academic year ${escapeHTML(report.year)} · Term ${escapeHTML(report.term)}</span>
+                        <p class="text-xs text-slate-500">${escapeHTML(report.school.category || 'School')} · ${escapeHTML(report.school.region || 'Region not recorded')} · ${escapeHTML(report.school.constituency || 'Inkhundla not recorded')}</p>
+                        <strong class="text-xs text-slate-700">Academic year ${escapeHTML(report.year)} · Term ${escapeHTML(report.term)}</strong>
                     </div>
                     <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                         ${summaryCards.map(([label, value]) => `<div class="rounded-lg border border-slate-200 bg-white p-3"><div class="text-[11px] font-semibold text-slate-500">${escapeHTML(label)}</div><div class="mt-1 text-lg font-bold text-ame-navy">${escapeHTML(value)}</div></div>`).join('')}
@@ -6896,30 +9109,444 @@ $csrfToken = ame_csrf_token();
                 </div>`;
         }
 
-        function printSchoolOverview() {
-            const report = document.getElementById('school-overview-result');
-            if (!SCHOOL_OVERVIEW_DATA || !report) {
-                showToast('Generate the school overview before printing.', 'error');
+        async function downloadSchoolOverviewPdf() {
+            if (!SCHOOL_OVERVIEW_DATA) {
+                showToast('Generate the school overview before downloading its PDF.', 'error');
                 return;
             }
-            const printWindow = window.open('', '_blank');
-            if (!printWindow) {
-                showToast('Allow pop-ups to print or save this report as PDF.', 'error');
+            if (!window.jspdf?.jsPDF) {
+                showToast('PDF download library could not be loaded.', 'error');
                 return;
             }
-            const title = `${SCHOOL_OVERVIEW_DATA.school.name} - School Overview`;
-            printWindow.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${escapeHTML(title)}</title><style>body{font-family:Arial,sans-serif;color:#172b3a;margin:24px;font-size:12px}h4{font-size:22px;margin:0 0 6px}h5{font-size:13px;margin:0;background:#f1f5f9;padding:9px}section{border:1px solid #cbd5e1;border-radius:6px;overflow:hidden;margin:12px 0;break-inside:avoid}p{line-height:1.5}table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid #e2e8f0;padding:7px;text-align:left}th{font-size:10px;text-transform:uppercase}td:nth-last-child(1){ }dl{display:grid;grid-template-columns:1fr auto;gap:8px 18px;padding:12px;margin:0}dt{color:#64748b}dd{margin:0;font-weight:bold;text-align:right}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.lg\\\\:grid-cols-2{grid-template-columns:repeat(2,1fr)}.rounded-lg{border-radius:6px}.border{border:1px solid #cbd5e1}.p-3{padding:10px}.p-4{padding:14px}.text-slate-500{color:#64748b}.text-ame-navy{color:#17324d}.font-bold,.font-semibold{font-weight:bold}.text-lg{font-size:17px}.mt-1{margin-top:5px}.mb-2{margin-bottom:8px}@media print{body{margin:12mm}}</style></head><body><h1>${escapeHTML(title)}</h1>${report.innerHTML}</body></html>`);
-            printWindow.document.close();
-            printWindow.focus();
-            window.setTimeout(() => printWindow.print(), 250);
+
+            try {
+                const report = SCHOOL_OVERVIEW_DATA;
+                const { jsPDF } = window.jspdf;
+                const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+                const margin = 14;
+                const pageWidth = pdf.internal.pageSize.getWidth();
+                const pageHeight = pdf.internal.pageSize.getHeight();
+                const school = {
+                    name: report.school.name,
+                    code: report.school.code,
+                    postalAddress: report.school.postal_address,
+                    phone: report.school.phone,
+                    email: report.school.email,
+                    faxCellPhone: report.school.fax_cell_phone,
+                    emblemUrl: report.school.emblem_url
+                };
+                const emblem = await fetchSchoolEmblemDataUrl(school);
+                const number = value => Number(value || 0).toLocaleString();
+                const money = value => `E${Number(value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+                let y = 0;
+
+                const drawPageHeader = () => {
+                    y = 13;
+                    const textWidth = 136;
+                    const writeHeaderLine = (text, size, bold, color) => {
+                        pdf.setFontSize(size);
+                        pdf.setFont(undefined, bold ? 'bold' : 'normal');
+                        if (color) pdf.setTextColor(...color);
+                        const lines = pdf.splitTextToSize(String(text), textWidth);
+                        pdf.text(lines, margin, y);
+                        y += lines.length * (size * 0.38 + 0.5);
+                    };
+                    writeHeaderLine(school.name, 16, true, [40, 97, 59]);
+                    writeHeaderLine(`School code: ${school.code}`, 8, false, [90, 100, 110]);
+                    writeHeaderLine(`Postal address: ${school.postalAddress || 'Not recorded'}`, 9, false);
+                    writeHeaderLine(`Phone: ${school.phone || 'Not recorded'}${school.faxCellPhone ? ` | Fax / cell: ${school.faxCellPhone}` : ''}`, 9, false);
+                    writeHeaderLine(`Email: ${school.email || 'Not recorded'}`, 9, false);
+                    if (emblem) {
+                        pdf.addImage(emblem, 'PNG', pageWidth - margin - 34, 12, 34, 32);
+                    } else {
+                        pdf.setDrawColor(190);
+                        pdf.rect(pageWidth - margin - 38, 12, 38, 32);
+                        pdf.setFontSize(7);
+                        pdf.text('Emblem not supplied', pageWidth - margin - 36, 30);
+                    }
+                    y += 2;
+                    writeHeaderLine('Comprehensive School Overview', 12, true, [23, 50, 77]);
+                    writeHeaderLine(`Academic year ${report.year} | Term ${report.term} | Generated ${new Date().toLocaleDateString()}`, 9, false);
+                    pdf.setDrawColor(190);
+                    pdf.line(margin, y + 1, pageWidth - margin, y + 1);
+                    y += 7;
+                    pdf.setTextColor(25, 35, 45);
+                };
+                const sectionTitle = title => {
+                    pdf.setFontSize(10);
+                    pdf.setFont(undefined, 'bold');
+                    pdf.setTextColor(23, 50, 77);
+                    pdf.text(title, margin, y);
+                    y += 5;
+                };
+                const addSection = (title, rows) => {
+                    if (y + 12 > pageHeight - margin) {
+                        pdf.addPage();
+                        drawPageHeader();
+                    }
+                    sectionTitle(title);
+                    const displayRows = rows.length ? rows : ['No records have been recorded.'];
+                    displayRows.forEach(row => {
+                        const lines = pdf.splitTextToSize(String(row), pageWidth - margin * 2);
+                        const rowHeight = lines.length * 4.5 + 2;
+                        if (y + rowHeight > pageHeight - margin) {
+                            pdf.addPage();
+                            drawPageHeader();
+                            sectionTitle(`${title} (continued)`);
+                        }
+                        pdf.setFont(undefined, 'normal');
+                        pdf.setFontSize(9);
+                        pdf.text(lines, margin, y);
+                        y += rowHeight;
+                    });
+                    y += 3;
+                };
+
+                drawPageHeader();
+                const learners = report.learners || {};
+                const staff = report.staff || {};
+                const finance = report.finance || {};
+                const attendance = report.attendance || {};
+                const assessment = report.assessment || {};
+                addSection('Institution snapshot', [
+                    `Active learners: ${number(learners.active)}`,
+                    `Enrolled this term: ${number(learners.enrolled_this_term)}`,
+                    `Teaching staff: ${number(staff.teaching)}`,
+                    `Other active staff: ${number((staff.non_teaching || 0) + (staff.other || 0))}`,
+                    `Learner attendance rate: ${attendance.rate === null ? 'No attendance recorded' : `${Number(attendance.rate).toFixed(1)}%`}`,
+                    `Assessment marks / learners assessed: ${number(assessment.marks_recorded)} / ${number(assessment.learners_assessed)}`,
+                    `Average assessment mark: ${assessment.average_mark === null ? 'No marks recorded' : `${Number(assessment.average_mark).toFixed(1)}%`}`,
+                    `Disciplinary cases this term: ${number(report.disciplinary_cases)}`
+                ]);
+                addSection('Learner movement', [
+                    `Dropouts this term: ${number(learners.dropouts_this_term)}`,
+                    `Transfers this term: ${number(learners.transferred_this_term)}`,
+                    `Withdrawals this term: ${number(learners.withdrawn_this_term)}`,
+                    `Completions this term: ${number(learners.completed_this_term)}`,
+                    `Currently transferred: ${number(learners.transferred)}`,
+                    `Currently withdrawn: ${number(learners.withdrawn)}`
+                ]);
+                addSection('Staff qualifications', (report.staff_qualifications || [])
+                    .map(item => `${item.qualification}: ${number(item.total)} educator(s)`));
+                addSection('Class enrolment submissions', (report.class_reports || [])
+                    .map(item => `${item.class_name || 'Class not recorded'} | ${item.subject || 'Subject not recorded'} | ${item.teacher || 'Teacher not recorded'} | ${number(item.student_count)} learners | ${item.submitted_at || 'Submission date not recorded'}`));
+                addSection('Recorded fees and financial summary', [
+                    `School levy: ${money(finance.levy)}`,
+                    `School fees: ${money(finance.school_fees)}`,
+                    `Money in: ${money(finance.income)}`,
+                    `Money out: ${money(finance.expenditure)}`,
+                    `Net balance: ${money(finance.net)}`,
+                    `Recorded transactions: ${number(finance.transactions)}`
+                ]);
+                addSection('Money in and out by category', (report.finance_categories || [])
+                    .map(item => `${item.transaction_type === 'income' ? 'Money in' : 'Money out'} | ${item.category || 'Other'} | ${item.currency || 'E'} ${Number(item.total || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} | ${number(item.transaction_count)} transaction(s)`));
+                addSection('Registered facilities and condition', (report.facilities || [])
+                    .map(item => `${item.facility_type || 'Facility'} | ${String(item.condition_status || 'unknown').replace(/_/g, ' ')} | ${number(item.total)}`));
+
+                const totalPages = pdf.internal.getNumberOfPages();
+                for (let page = 1; page <= totalPages; page++) {
+                    pdf.setPage(page);
+                    pdf.setFontSize(8);
+                    pdf.setTextColor(100);
+                    pdf.text(`Page ${page} of ${totalPages}`, pageWidth - margin, pageHeight - 7, { align: 'right' });
+                }
+                const schoolSlug = school.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'school';
+                pdf.save(`school-overview-${schoolSlug}-${report.year}-term-${report.term}.pdf`);
+                showToast('School overview PDF downloaded.', 'success');
+            } catch (error) {
+                showToast(error instanceof Error ? error.message : 'The school overview PDF could not be generated.', 'error');
+            }
+        }
+
+        let SCHOOL_TERM_REPORTS = [];
+        const SCHOOL_TERM_REPORT_FIELDS = [
+            ['achievements', 'Achievements'],
+            ['academic_update', 'Academic progress'],
+            ['spirituality_community_update', 'Spirituality and community'],
+            ['food_security_update', 'Food security and learner wellbeing'],
+            ['infrastructure_update', 'Infrastructure and resources'],
+            ['staff_developments', 'Staff developments'],
+            ['challenges', 'Challenges'],
+            ['support_requested', 'Support requested'],
+            ['next_term_plans', 'Plans for next term']
+        ];
+
+        function schoolTermReportFilterSchoolId() {
+            if (!CURRENT_USER.isAdmin) return '';
+            const code = document.getElementById('school-term-report-filter-school')?.value || 'ALL';
+            if (code === 'ALL') return '';
+            return String(SCHOOLS.find(school => school.code === code)?.id || '');
+        }
+
+        async function loadSchoolTermReports() {
+            const list = document.getElementById('school-term-reports-list');
+            if (!list) return;
+            list.innerHTML = '<p class="rounded-lg bg-slate-50 p-4 text-xs text-slate-500">Loading termly reports…</p>';
+            const params = new URLSearchParams();
+            const year = document.getElementById('school-term-report-filter-year')?.value || '';
+            const term = document.getElementById('school-term-report-filter-term')?.value || '0';
+            const schoolId = schoolTermReportFilterSchoolId();
+            if (year) params.set('year', year);
+            if (term !== '0') params.set('term', term);
+            if (schoolId) params.set('school_id', schoolId);
+            try {
+                const response = await fetch(appUrl(`api/school-term-reports.php?${params.toString()}`));
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'Termly reports could not be loaded.');
+                SCHOOL_TERM_REPORTS = result.reports || [];
+                renderSchoolTermReports();
+            } catch (error) {
+                list.innerHTML = `<p class="rounded-lg border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800">${escapeHTML(error.message || 'Termly reports could not be loaded.')}</p>`;
+            }
+        }
+
+        function renderSchoolTermReports() {
+            const list = document.getElementById('school-term-reports-list');
+            if (!list) return;
+            const formatCount = value => Number(value || 0).toLocaleString();
+            if (!SCHOOL_TERM_REPORTS.length) {
+                list.innerHTML = '<p class="rounded-lg bg-slate-50 p-4 text-xs text-slate-500">No termly school reports match these filters.</p>';
+                return;
+            }
+            const statusLabels = {
+                draft: 'Draft',
+                submitted: 'Awaiting AME review',
+                changes_requested: 'Changes requested',
+                approved: 'Approved'
+            };
+            const statusClasses = {
+                draft: 'bg-slate-100 text-slate-700',
+                submitted: 'bg-amber-100 text-amber-900',
+                changes_requested: 'bg-rose-100 text-rose-800',
+                approved: 'bg-emerald-100 text-emerald-800'
+            };
+            list.innerHTML = SCHOOL_TERM_REPORTS.map(report => {
+                const sections = SCHOOL_TERM_REPORT_FIELDS
+                    .filter(([key]) => report[key])
+                    .map(([key, label]) => `<div><dt class="font-semibold text-slate-600">${escapeHTML(label)}</dt><dd class="mt-1 whitespace-pre-wrap text-slate-700">${escapeHTML(report[key])}</dd></div>`)
+                    .join('');
+                const evidence = (report.evidence || []).map(doc => `<li><a class="font-semibold text-ame-green hover:underline" href="${appUrl('api/document-download.php?id=' + encodeURIComponent(doc.id))}">${escapeHTML(doc.title || doc.filename)}</a></li>`).join('');
+                const review = report.review_note ? `<div class="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950"><strong>AME review note:</strong><p class="mt-1 whitespace-pre-wrap">${escapeHTML(report.review_note)}</p></div>` : '';
+                const reviewForm = CURRENT_USER.isAdmin && report.status === 'submitted' ? `
+                    <form class="mt-3 grid gap-2 sm:grid-cols-[1fr_auto_auto]" onsubmit="reviewSchoolTermReport(event, ${report.id}, 'changes_requested')">
+                        <input name="review_note" maxlength="2000" placeholder="Required note when requesting changes" class="rounded-md border border-slate-300 px-3 py-2 text-xs">
+                        <button type="submit" class="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">Request changes</button>
+                        <button type="button" onclick="reviewSchoolTermReport(null, ${report.id}, 'approved')" class="rounded-md bg-ame-green px-3 py-2 text-xs font-semibold text-white">Approve</button>
+                    </form>` : '';
+                const editButton = !CURRENT_USER.isAdmin && ['draft', 'changes_requested'].includes(report.status)
+                    ? `<button type="button" onclick="editSchoolTermReport(${report.id})" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700">Edit report</button>` : '';
+                const counts = [
+                    report.enrolled_learners === null ? '' : `${formatCount(report.enrolled_learners)} learners`,
+                    report.teaching_staff === null ? '' : `${formatCount(report.teaching_staff)} teaching staff`,
+                    report.non_teaching_staff === null ? '' : `${formatCount(report.non_teaching_staff)} non-teaching staff`
+                ].filter(Boolean).join(' · ');
+                return `<article class="rounded-lg border border-slate-200 bg-white p-4">
+                    ${schoolReportLetterheadMarkup({
+                        name: report.school_name,
+                        code: report.school_code,
+                        postalAddress: report.school_postal_address,
+                        phone: report.school_phone,
+                        email: report.school_email,
+                        faxCellPhone: report.school_fax_cell_phone,
+                        emblemUrl: report.school_emblem_url
+                    })}
+                    <div class="flex flex-wrap items-start justify-between gap-3">
+                        <div><h5 class="font-bold text-ame-navy">Termly School Report · ${escapeHTML(report.academic_year)} · Term ${escapeHTML(report.term)}</h5>
+                            <p class="mt-1 text-[11px] text-slate-500">${counts ? `${escapeHTML(counts)} · ` : ''}${report.submitted_by ? `Submitted by ${escapeHTML(report.submitted_by)}` : 'Not yet submitted'}${report.submitted_at ? ` · ${escapeHTML(report.submitted_at)}` : ''}</p>
+                        </div>
+                        <span class="rounded-full px-3 py-1 text-[11px] font-semibold ${statusClasses[report.status] || statusClasses.draft}">${escapeHTML(statusLabels[report.status] || report.status)}</span>
+                    </div>
+                    <details class="mt-3 rounded-md bg-slate-50 p-3">
+                        <summary class="cursor-pointer text-xs font-semibold text-slate-700">View report details and evidence</summary>
+                        <dl class="mt-3 grid gap-3 text-xs sm:grid-cols-2">${sections || '<p class="text-slate-500">No report sections have been completed.</p>'}</dl>
+                        ${evidence ? `<div class="mt-3 text-xs"><strong>Supporting documents</strong><ul class="mt-1 list-inside list-disc">${evidence}</ul></div>` : ''}
+                    </details>
+                    ${review}
+                    <div class="mt-3 flex flex-wrap items-center justify-between gap-2"><div class="flex flex-wrap gap-2"><button type="button" onclick="printSchoolTermReport(${report.id})" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700">Print / Save PDF</button>${editButton}</div><span class="text-[11px] text-slate-500">${report.reviewed_by ? `Reviewed by ${escapeHTML(report.reviewed_by)}${report.reviewed_at ? ` · ${escapeHTML(report.reviewed_at)}` : ''}` : ''}</span></div>
+                    ${reviewForm}
+                </article>`;
+            }).join('');
+        }
+
+        function printSchoolTermReport(reportId) {
+            const report = SCHOOL_TERM_REPORTS.find(item => Number(item.id) === Number(reportId));
+            if (!report) {
+                showToast('Refresh the termly school reports before printing.', 'error');
+                return;
+            }
+            const school = {
+                name: report.school_name,
+                code: report.school_code,
+                postalAddress: report.school_postal_address,
+                phone: report.school_phone,
+                email: report.school_email,
+                faxCellPhone: report.school_fax_cell_phone,
+                emblemUrl: report.school_emblem_url
+            };
+            const reportFields = SCHOOL_TERM_REPORT_FIELDS
+                .filter(([key]) => report[key])
+                .map(([key, label]) => `<section><h2>${escapeHTML(label)}</h2><p class="whitespace-pre-wrap">${escapeHTML(report[key])}</p></section>`)
+                .join('');
+            const counts = [
+                report.enrolled_learners === null ? '' : `${Number(report.enrolled_learners).toLocaleString()} learners`,
+                report.teaching_staff === null ? '' : `${Number(report.teaching_staff).toLocaleString()} teaching staff`,
+                report.non_teaching_staff === null ? '' : `${Number(report.non_teaching_staff).toLocaleString()} non-teaching staff`
+            ].filter(Boolean).join(' · ');
+            const content = `${schoolReportLetterheadMarkup(school)}
+                <h2>Termly School Report · ${escapeHTML(report.academic_year)} · Term ${escapeHTML(report.term)}</h2>
+                <p>${escapeHTML(counts || 'School counts not recorded')} · Status: ${escapeHTML(String(report.status || 'draft').replace(/_/g, ' '))}</p>
+                <p>Submitted by: ${escapeHTML(report.submitted_by || 'Not yet submitted')}${report.submitted_at ? ` · ${escapeHTML(report.submitted_at)}` : ''}</p>
+                ${reportFields || '<p>No report sections have been completed.</p>'}
+                ${report.review_note ? `<section><h2>AME review note</h2><p class="whitespace-pre-wrap">${escapeHTML(report.review_note)}</p></section>` : ''}`;
+            writeSchoolReportPrintDocument(`${report.school_name} - ${report.academic_year} Term ${report.term} School Report`, content);
+        }
+
+        function editSchoolTermReport(reportId) {
+            const report = SCHOOL_TERM_REPORTS.find(item => Number(item.id) === Number(reportId));
+            const form = document.getElementById('school-term-report-form');
+            if (!report || !form) return;
+            form.elements.report_id.value = report.id;
+            form.elements.year.value = report.academic_year;
+            form.elements.term.value = String(report.term);
+            ['enrolled_learners', 'teaching_staff', 'non_teaching_staff', ...SCHOOL_TERM_REPORT_FIELDS.map(([key]) => key)]
+                .forEach(key => { form.elements[key].value = report[key] ?? ''; });
+            document.getElementById('school-term-report-form-title').textContent = `Edit ${report.academic_year} · Term ${report.term} report`;
+            document.getElementById('school-term-report-evidence-panel').classList.remove('hidden');
+            document.getElementById('school-term-report-status').textContent = report.status === 'changes_requested'
+                ? 'AME has requested changes. Update the report and submit it again for review.'
+                : 'Draft report. Save changes or submit when it is ready for AME review.';
+            renderSchoolTermReportEvidence(report.evidence || []);
+            form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+
+        function renderSchoolTermReportEvidence(evidence) {
+            const list = document.getElementById('school-term-report-evidence-list');
+            if (!list) return;
+            list.innerHTML = evidence.length
+                ? evidence.map(doc => `<li><a class="font-semibold text-ame-green hover:underline" href="${appUrl('api/document-download.php?id=' + encodeURIComponent(doc.id))}">${escapeHTML(doc.title || doc.filename)}</a></li>`).join('')
+                : '<li>No supporting documents attached yet.</li>';
+        }
+
+        function resetSchoolTermReportForm() {
+            const form = document.getElementById('school-term-report-form');
+            if (!form) return;
+            form.reset();
+            form.elements.report_id.value = '';
+            form.elements.year.value = String(new Date().getFullYear());
+            document.getElementById('school-term-report-form-title').textContent = 'Start a report';
+            document.getElementById('school-term-report-evidence-panel').classList.add('hidden');
+            document.getElementById('school-term-report-status').textContent = '';
+            document.getElementById('school-term-report-evidence-file').value = '';
+            renderSchoolTermReportEvidence([]);
+        }
+
+        async function saveSchoolTermReport(event, submit) {
+            if (event) event.preventDefault();
+            const form = document.getElementById('school-term-report-form');
+            const status = document.getElementById('school-term-report-status');
+            if (!form || form.dataset.saving === 'true') return;
+            const payload = new FormData(form);
+            payload.set('action', submit ? 'submit' : 'save_draft');
+            form.dataset.saving = 'true';
+            status.textContent = submit ? 'Submitting report for AME review…' : 'Saving draft…';
+            status.className = 'mt-3 text-xs text-slate-600';
+            try {
+                const response = await fetch(appUrl('api/school-term-reports.php'), {
+                    method: 'POST',
+                    headers: { 'X-CSRF-Token': CSRF_TOKEN },
+                    body: payload
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'School report could not be saved.');
+                if (submit) {
+                    resetSchoolTermReportForm();
+                } else {
+                    form.elements.report_id.value = String(result.report_id);
+                    document.getElementById('school-term-report-evidence-panel').classList.remove('hidden');
+                    document.getElementById('school-term-report-form-title').textContent = 'Edit saved draft';
+                    status.textContent = result.message;
+                    status.className = 'mt-3 text-xs text-emerald-700';
+                }
+                showToast(result.message, 'success');
+                await loadSchoolTermReports();
+            } catch (error) {
+                status.textContent = error.message || 'School report could not be saved.';
+                status.className = 'mt-3 text-xs text-rose-700';
+            } finally {
+                form.dataset.saving = 'false';
+            }
+        }
+
+        async function reviewSchoolTermReport(event, reportId, status) {
+            if (event) event.preventDefault();
+            const form = event?.currentTarget;
+            const payload = new FormData();
+            payload.set('action', 'review');
+            payload.set('report_id', String(reportId));
+            payload.set('status', status);
+            if (form) payload.set('review_note', String(new FormData(form).get('review_note') || ''));
+            if (status === 'approved' && !window.confirm('Approve this termly school report?')) return;
+            try {
+                const response = await fetch(appUrl('api/school-term-reports.php'), {
+                    method: 'POST',
+                    headers: { 'X-CSRF-Token': CSRF_TOKEN },
+                    body: payload
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'School report review could not be saved.');
+                showToast(result.message, 'success');
+                await loadSchoolTermReports();
+            } catch (error) {
+                showToast(error.message || 'School report review could not be saved.', 'error');
+            }
+        }
+
+        async function attachSchoolTermReportEvidence() {
+            const form = document.getElementById('school-term-report-form');
+            const reportId = form?.elements.report_id.value;
+            const file = document.getElementById('school-term-report-evidence-file')?.files?.[0];
+            const status = document.getElementById('school-term-report-evidence-status');
+            if (!reportId || !file) {
+                status.textContent = 'Save the report draft and choose a supporting document first.';
+                status.className = 'mt-2 text-xs text-rose-700';
+                return;
+            }
+            const payload = new FormData();
+            payload.set('action', 'upload');
+            payload.set('category', 'School Report');
+            payload.set('title', file.name.replace(/\.[^.]+$/, '').slice(0, 255) || 'School report evidence');
+            payload.set('school_term_report_id', reportId);
+            payload.set('document', file, file.name);
+            status.textContent = 'Uploading supporting document…';
+            status.className = 'mt-2 text-xs text-slate-600';
+            try {
+                const response = await fetch(appUrl('api/documents.php'), {
+                    method: 'POST',
+                    headers: { 'X-CSRF-Token': CSRF_TOKEN },
+                    body: payload
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'Supporting document could not be uploaded.');
+                document.getElementById('school-term-report-evidence-file').value = '';
+                status.textContent = result.message;
+                status.className = 'mt-2 text-xs text-emerald-700';
+                await Promise.all([loadSchoolTermReports(), loadDocumentsRepository()]);
+                const report = SCHOOL_TERM_REPORTS.find(item => Number(item.id) === Number(reportId));
+                renderSchoolTermReportEvidence(report?.evidence || []);
+            } catch (error) {
+                status.textContent = error.message || 'Supporting document could not be uploaded.';
+                status.className = 'mt-2 text-xs text-rose-700';
+            }
         }
 
         let REPORT_CARD_DATA = [];
+        const REPORT_CARD_PRINT_ROLES = ['PRINCIPAL', 'SECRETARY'];
+        const canPrintReportCards = REPORT_CARD_PRINT_ROLES.includes(CURRENT_USER.roleCode);
 
         async function loadReportCards() {
             const body = document.getElementById('report-cards-body');
             if (!body) return;
-            const columnCount = CURRENT_USER.isAdmin ? 6 : 7;
+            const columnCount = canPrintReportCards ? 7 : 6;
             body.innerHTML = `<tr><td colspan="${columnCount}" class="px-4 py-4 text-slate-500">Loading report cards…</td></tr>`;
             try {
                 const params = new URLSearchParams({
@@ -6942,7 +9569,7 @@ $csrfToken = ame_csrf_token();
                         <td class="px-4 py-3 text-right font-mono">${card.class_rank === null ? '—' : `#${Number(card.class_rank)}`}</td>
                         <td class="px-4 py-3"><span class="font-bold text-ame-navy">${escapeHTML(card.grade)}</span><span class="ml-1 text-slate-500">${escapeHTML(card.descriptor)}</span></td>
                         <td class="px-4 py-3"><span class="rounded-full border px-2 py-1 font-semibold text-[11px] ${card.promotion_status === 'promoted' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : card.promotion_status === 'requires_review' ? 'border-amber-200 bg-amber-50 text-amber-700' : 'border-slate-200 bg-slate-100 text-slate-600'}">${escapeHTML(card.promotion_status.replace('_', ' '))}</span></td>
-                        ${CURRENT_USER.isAdmin ? '' : `<td class="px-4 py-3 text-right"><button type="button" onclick="printReportCard(${Number(card.student_id)})" class="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-semibold text-slate-700">Print</button></td>`}
+                        ${canPrintReportCards ? `<td class="px-4 py-3 text-right"><button type="button" onclick="printReportCard(${Number(card.student_id)})" class="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-semibold text-slate-700">Print</button></td>` : ''}
                     </tr>`).join('') : `<tr><td colspan="${columnCount}" class="px-4 py-4 text-slate-500">No active learner records found for this filter.</td></tr>`;
             } catch (error) {
                 body.innerHTML = `<tr><td colspan="${columnCount}" class="px-4 py-4 text-rose-700">${escapeHTML(error.message)}</td></tr>`;
@@ -6967,17 +9594,98 @@ $csrfToken = ame_csrf_token();
         }
 
         function printReportCard(studentId) {
-            if (CURRENT_USER.isAdmin) {
-                showToast('Administrators can print analytics reports only; student report cards are not available to print.', 'error');
+            if (!REPORT_CARD_PRINT_ROLES.includes(CURRENT_USER.roleCode)) {
+                showToast('Only principals and secretaries can print student report cards.', 'error');
                 return;
             }
             const card = REPORT_CARD_DATA.find(item => Number(item.student_id) === Number(studentId));
             if (!card) return;
             const subjectRows = card.subjects.length ? card.subjects.map(subject => `<tr><td>${escapeHTML(subject.subject)}</td><td>${Number(subject.average).toFixed(1)}%</td><td>${escapeHTML(subject.grade)} — ${escapeHTML(subject.descriptor)}</td></tr>`).join('') : '<tr><td colspan="3">No assessments recorded</td></tr>';
             const verificationUrl = card.verification_code ? `${location.origin}/verify-report.php?code=${encodeURIComponent(card.verification_code)}` : `${location.origin}/verify-report.php?code=PENDING_APPROVAL`;
-            const schoolLogo = `${location.origin}${appUrl('assets/brand/ame-schools-board.png')}`;
+            const logoAsset = card.school_emblem;
+            const schoolLogo = logoAsset ? `${location.origin}${appUrl(logoAsset)}` : '';
+            const schoolInitials = card.school_name.split(/\s+/)
+                .filter(part => !['AME', 'PRIMARY', 'SCHOOL', 'HIGH'].includes(part.toUpperCase()))
+                .slice(0, 2)
+                .map(part => part[0] || '')
+                .join('')
+                .toUpperCase() || 'AME';
+            const emblem = schoolLogo
+                ? `<img src="${escapeHTML(schoolLogo)}" alt="${escapeHTML(card.school_name)} emblem">`
+                : `<div class="emblem-placeholder" role="img" aria-label="${escapeHTML(card.school_name)} emblem not supplied"><strong>${escapeHTML(schoolInitials)}</strong><small>School emblem pending</small></div>`;
+            const contactRows = [];
+            if (card.school_postal_address) {
+                contactRows.push(`<div><strong>Address</strong><span>${escapeHTML(card.school_postal_address).replace(/\r?\n/g, '<br>')}</span></div>`);
+            }
+            if (card.school_phone) {
+                contactRows.push(`<div><strong>Telephone</strong><span>${escapeHTML(card.school_phone)}</span></div>`);
+            }
+            if (card.school_email) {
+                contactRows.push(`<div><strong>Email</strong><a href="mailto:${escapeHTML(card.school_email)}">${escapeHTML(card.school_email)}</a></div>`);
+            }
+            const contactDetails = contactRows.length ? contactRows.join('') : '<div class="contact-unavailable">School contact details not recorded</div>';
             const popup = window.open('', '_blank', 'width=900,height=700');
-            popup.document.write(`<!doctype html><html><head><title>Report Card - ${escapeHTML(card.student_name)}</title><style>body{font-family:Arial,sans-serif;color:#17324d;margin:32px}.brand{display:flex;align-items:center;gap:18px;border-bottom:4px solid #0b5d3b;padding-bottom:12px}.brand img{width:82px;height:82px;object-fit:contain}.brand h1{margin:0 0 8px}.meta{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:20px 0}.box{border:1px solid #cbd5e1;padding:10px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #cbd5e1;padding:8px;text-align:left}.summary{margin-top:18px}.status{font-weight:bold;color:#0b5d3b}@media print{button{display:none}}</style></head><body><div class="brand"><img src="${escapeHTML(schoolLogo)}" alt="AME Schools Board logo"><div><h1>AME-SMS Term Report Card</h1><strong>${escapeHTML(card.school_name)}</strong></div></div><button onclick="window.print()">Print report card</button><div class="meta"><div class="box"><small>LEARNER</small><br><strong>${escapeHTML(card.student_name)}</strong></div><div class="box"><small>STUDENT NUMBER</small><br><strong>${escapeHTML(card.student_number)}</strong></div><div class="box"><small>CLASS</small><br><strong>${escapeHTML(card.class_name)}</strong></div><div class="box"><small>PERIOD</small><br><strong>Term ${Number(card.term)} • ${escapeHTML(card.academic_year)}</strong></div></div><table><thead><tr><th>Subject</th><th>Average</th><th>Descriptor</th></tr></thead><tbody>${subjectRows}</tbody></table><div class="summary"><p><strong>Overall average:</strong> ${card.overall_average === null ? 'Pending' : `${Number(card.overall_average).toFixed(1)}%`}</p><p><strong>Grade / Descriptor:</strong> ${escapeHTML(card.grade)} — ${escapeHTML(card.descriptor)}</p><p><strong>Class Position:</strong> ${card.class_rank === null ? 'Not ranked' : `#${Number(card.class_rank)}`}</p><p class="status">Promotion status: ${escapeHTML(card.promotion_status.replace('_', ' ').toUpperCase())}</p><p><small>Verification URL: ${escapeHTML(verificationUrl)}</small></p></div></body></html>`);
+            popup.document.write(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHTML(card.school_name)} - Report Card - ${escapeHTML(card.student_name)}</title><style>
+                @page{size:A4;margin:14mm}
+                *{box-sizing:border-box}
+                body{font-family:Arial,sans-serif;color:#172b3a;margin:24px auto;max-width:900px;font-size:12px;line-height:1.45}
+                .print-toolbar{display:flex;justify-content:flex-end;margin-bottom:16px}
+                .print-toolbar button{border:0;border-radius:6px;padding:9px 14px;background:#0b5d3b;color:#fff;font-weight:700;cursor:pointer}
+                .school-letterhead{display:flex;align-items:center;justify-content:space-between;gap:24px;min-height:145px;padding:4px 0 18px;border-bottom:3px solid #28642e}
+                .letterhead-copy{min-width:0;flex:1}
+                .school-letterhead h1{margin:0 0 12px;color:#28642e;font-family:Georgia,'Times New Roman',serif;font-size:clamp(23px,3.8vw,38px);line-height:1.08;text-transform:uppercase;letter-spacing:.015em}
+                .school-contacts{display:grid;gap:5px;color:#283746;font-size:12px}
+                .school-contacts>div{display:flex;gap:8px;align-items:baseline}
+                .school-contacts strong{min-width:72px;color:#47624a;font-size:10px;text-transform:uppercase;letter-spacing:.06em}
+                .school-contacts a{color:#1769aa}
+                .contact-unavailable{color:#64748b;font-style:italic}
+                .letterhead-emblem{display:flex;flex:0 0 190px;align-items:center;justify-content:center;min-height:125px}
+                .letterhead-emblem img{display:block;width:190px;height:125px;object-fit:contain}
+                .emblem-placeholder{display:grid;width:160px;height:110px;place-content:center;gap:5px;border:1px dashed #94a3b8;border-radius:8px;color:#64748b;text-align:center}
+                .emblem-placeholder strong{color:#28642e;font:700 30px Georgia,serif}
+                .emblem-placeholder small{font-size:9px}
+                .report-title{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:22px 0 14px}
+                .report-title h2{margin:2px 0;color:#0a2540;font-size:21px}
+                .report-title p{margin:0;color:#64748b}
+                .eyebrow{color:#0b5d3b;font-size:9px;font-weight:800;letter-spacing:.14em;text-transform:uppercase}
+                .approval{padding:6px 10px;border:1px solid #bbf7d0;border-radius:999px;background:#f0fdf4;color:#166534;font-size:10px;font-weight:800;text-transform:uppercase}
+                .learner-details{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:16px 0}
+                .detail{padding:10px 12px;border:1px solid #dbe3e8;border-radius:6px}
+                .detail small{display:block;margin-bottom:3px;color:#64748b;font-size:9px;font-weight:700;letter-spacing:.08em}
+                .detail strong{font-size:12px}
+                table{width:100%;border-collapse:collapse;margin-top:18px}
+                th,td{padding:9px 10px;border:1px solid #cbd5e1;text-align:left}
+                th{background:#f1f5f9;color:#334155;font-size:10px;text-transform:uppercase;letter-spacing:.04em}
+                .summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin-top:16px}
+                .summary-item{padding:11px;border:1px solid #dbe3e8;border-radius:6px}
+                .summary-item small{display:block;color:#64748b;font-size:9px;font-weight:700;text-transform:uppercase}
+                .summary-item strong{display:block;margin-top:4px;color:#0a2540;font-size:17px}
+                .promotion{margin-top:12px;padding:10px 12px;border-left:3px solid #28642e;background:#f0fdf4;color:#14532d;font-weight:700}
+                .verification{margin-top:17px;color:#64748b;font-size:9px;overflow-wrap:anywhere}
+                @media(max-width:600px){body{margin:12px}.school-letterhead{align-items:flex-start;gap:10px}.letterhead-emblem{flex-basis:100px;min-height:90px}.letterhead-emblem img{width:100px;height:90px}.emblem-placeholder{width:96px;height:80px}.school-letterhead h1{font-size:22px}.school-contacts>div{display:block}.school-contacts strong{display:block}.summary{grid-template-columns:1fr}}
+                @media print{body{max-width:none;margin:0}.print-toolbar{display:none}.school-letterhead{break-inside:avoid}th{background:#f1f5f9!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+            </style></head><body>
+                <div class="print-toolbar"><button type="button" onclick="window.print()">Print report card</button></div>
+                <header class="school-letterhead">
+                    <div class="letterhead-copy"><h1>${escapeHTML(card.school_name)}</h1><div class="school-contacts">${contactDetails}</div></div>
+                    <div class="letterhead-emblem">${emblem}</div>
+                </header>
+                <section class="report-title"><div><div class="eyebrow">Student academic report</div><h2>Term Report Card</h2><p>Academic Year ${escapeHTML(card.academic_year)} · Term ${Number(card.term)}</p></div><span class="approval">${escapeHTML(card.approval_status || 'Pending approval')}</span></section>
+                <section class="learner-details" aria-label="Learner details">
+                    <div class="detail"><small>LEARNER</small><strong>${escapeHTML(card.student_name)}</strong></div>
+                    <div class="detail"><small>STUDENT NUMBER</small><strong>${escapeHTML(card.student_number)}</strong></div>
+                    <div class="detail"><small>CLASS</small><strong>${escapeHTML(card.class_name)}</strong></div>
+                    <div class="detail"><small>REPORTING PERIOD</small><strong>Term ${Number(card.term)} · ${escapeHTML(card.academic_year)}</strong></div>
+                </section>
+                <table><thead><tr><th>Subject</th><th>Average</th><th>Grade / descriptor</th></tr></thead><tbody>${subjectRows}</tbody></table>
+                <section class="summary" aria-label="Academic summary">
+                    <div class="summary-item"><small>Overall average</small><strong>${card.overall_average === null ? 'Pending' : `${Number(card.overall_average).toFixed(1)}%`}</strong></div>
+                    <div class="summary-item"><small>Class position</small><strong>${card.class_rank === null ? 'Not ranked' : `#${Number(card.class_rank)}`}</strong></div>
+                    <div class="summary-item"><small>Grade / descriptor</small><strong>${escapeHTML(card.grade)} · ${escapeHTML(card.descriptor)}</strong></div>
+                </section>
+                <div class="promotion">Promotion status: ${escapeHTML(card.promotion_status.replace('_', ' ').toUpperCase())}</div>
+                <p class="verification">Report verification: ${escapeHTML(verificationUrl)}</p>
+            </body></html>`);
             popup.document.close();
         }
 
@@ -7224,19 +9932,30 @@ $csrfToken = ame_csrf_token();
             const date = document.getElementById('class-attendance-date')?.value || '';
             const params = new URLSearchParams({ year, term, class_name: className, date });
             if (typeof ACTIVE_TEACHER_SUBJECT === 'string' && ACTIVE_TEACHER_SUBJECT) params.set('subject', ACTIVE_TEACHER_SUBJECT);
+            const context = attendanceContext();
             try {
                 const response = await fetch(appUrl(`api/attendance.php?${params}`));
                 const result = await response.json();
                 if (!response.ok || !result.success) throw new Error(result.message || 'Attendance could not be loaded.');
                 if (requestId !== classAttendanceRequestId) return;
-                const saved = result.attendance || {};
-                body.innerHTML = result.roster.length ? result.roster.map(row => {
-                    const studentId = Number(row.student_id || 0);
-                    const record = saved[`id:${studentId}`] || {};
-                    return `<tr><td class="px-3 py-2 font-semibold">${escapeHTML(row.student_name)}${row.student_number ? `<span class="ml-1 text-[10px] font-normal text-slate-500">${escapeHTML(row.student_number)}</span>` : ''}${!studentId ? '<span class="ml-1 text-[10px] text-amber-700">Not linked</span>' : ''}</td><td class="px-3 py-2"><select data-attendance-id="${studentId}" ${studentId ? '' : 'disabled'} class="rounded-md border border-slate-300 bg-white px-2 py-1"><option value="present" ${record.status === 'present' ? 'selected' : ''}>Present</option><option value="absent" ${record.status === 'absent' ? 'selected' : ''}>Absent</option><option value="late" ${record.status === 'late' ? 'selected' : ''}>Late</option><option value="excused" ${record.status === 'excused' ? 'selected' : ''}>Excused</option></select></td><td class="px-3 py-2"><input data-attendance-note="${studentId}" ${studentId ? '' : 'disabled'} maxlength="500" value="${escapeHTML(record.note || '')}" class="w-full rounded-md border border-slate-300 px-2 py-1"></td></tr>`;
-                }).join('') : '<tr><td colspan="3" class="px-3 py-3 text-slate-500">No roster found for this class.</td></tr>';
+                body.innerHTML = renderAttendanceRoster(result);
+                await cacheAttendanceRoster(context, result);
             } catch (error) {
                 if (requestId !== classAttendanceRequestId) return;
+                if (offlineAttendanceEnabled()) {
+                    try {
+                        const cached = await getOfflineAttendanceRecords('roster');
+                        const localRoster = cached.find(item => item.record.context_key === attendanceContextKey(context));
+                        if (localRoster) {
+                            body.innerHTML = renderAttendanceRoster(localRoster.payload);
+                            document.getElementById('class-attendance-status').textContent = 'Using the encrypted roster saved on this managed device. Changes will sync when online.';
+                            return;
+                        }
+                    } catch (storageError) {
+                        body.innerHTML = `<tr><td colspan="3" class="px-3 py-3 text-rose-700">${escapeHTML(storageError.message || 'Saved attendance data could not be opened.')}</td></tr>`;
+                        return;
+                    }
+                }
                 body.innerHTML = `<tr><td colspan="3" class="px-3 py-3 text-rose-700">${escapeHTML(error.message)}</td></tr>`;
             }
         }
@@ -7250,30 +9969,38 @@ $csrfToken = ame_csrf_token();
             const rows = [...document.querySelectorAll('[data-attendance-id]:not(:disabled)')].map(select => ({
                 student_id: Number(select.dataset.attendanceId),
                 status: select.value,
-                note: document.querySelector(`[data-attendance-note="${CSS.escape(select.dataset.attendanceId)}"]`)?.value || ''
+                note: document.querySelector(`[data-attendance-note="${CSS.escape(select.dataset.attendanceId)}"]`)?.value || '',
+                base_updated_at: select.dataset.attendanceVersion || null,
+                base_status: select.dataset.baseStatus || null,
+                base_note: select.dataset.baseNote || ''
             }));
             if (!rows.length) {
                 showToast('No linked learners are available to record. Update the class list before saving attendance.', 'error');
                 return;
             }
-            const data = new FormData();
-            data.append('action', 'save_attendance');
-            data.append('year', document.getElementById('attendance-year')?.value || '2026');
-            data.append('term', document.getElementById('attendance-term')?.value || '1');
-            data.append('class_name', className);
-            data.append('date', document.getElementById('class-attendance-date')?.value || '');
-            data.append('subject', typeof ACTIVE_TEACHER_SUBJECT === 'string' ? ACTIVE_TEACHER_SUBJECT : '');
-            data.append('attendance_json', JSON.stringify(rows));
+            const payload = { ...attendanceContext(), class_name: className, rows };
+            const requestId = createOfflineRequestId();
             const status = document.getElementById('class-attendance-status');
             status.textContent = 'Saving attendance…';
             try {
-                const response = await fetch(appUrl('api/attendance.php'), { method: 'POST', headers: { 'X-CSRF-Token': CSRF_TOKEN }, body: data });
-                const result = await response.json();
-                if (!response.ok || !result.success) throw new Error(result.message || 'Attendance could not be saved.');
+                const result = await sendAttendancePayload(payload, requestId);
                 status.textContent = result.message;
                 showToast(result.message, 'success');
                 await loadClassAttendance();
             } catch (error) {
+                if (offlineAttendanceEnabled() && await offlineAttendanceDeviceApproved() && (!navigator.onLine || error instanceof TypeError)) {
+                    try {
+                        await queueAttendancePayload(payload, requestId);
+                        status.textContent = 'Saved securely on this device. It will sync when the connection returns and expire after seven days.';
+                        showToast('Attendance saved on this managed device for later sync.', 'success');
+                        await updateOfflineAttendanceStatus();
+                        return;
+                    } catch (storageError) {
+                        status.textContent = storageError.message || 'Attendance could not be saved locally.';
+                        showToast(status.textContent, 'error');
+                        return;
+                    }
+                }
                 status.textContent = error.message;
                 showToast(error.message, 'error');
             }
@@ -8004,13 +10731,13 @@ $csrfToken = ame_csrf_token();
 
             const escapeCsv = value => {
                 const text = value == null ? '' : String(value);
-                return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+                return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
             };
 
-            const content = [
+            const content = '\uFEFFsep=,\r\n' + [
                 columns.join(','),
                 ...rows.map(row => columns.map(column => escapeCsv(row[column])).join(','))
-            ].join('\n');
+            ].join('\r\n');
 
             const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
             const link = document.createElement('a');
@@ -8019,7 +10746,7 @@ $csrfToken = ame_csrf_token();
             document.body.appendChild(link);
             link.click();
             document.body.removeChild(link);
-            URL.revokeObjectURL(link.href);
+            setTimeout(() => URL.revokeObjectURL(link.href), 1000);
             showToast(`Exported ${rows.length} ${type} records to CSV.`, 'success');
         }
 

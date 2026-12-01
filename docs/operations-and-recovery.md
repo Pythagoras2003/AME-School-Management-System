@@ -74,3 +74,12 @@ php C:\wamp64\www\AME\maintenance\restore.php C:\wamp64\ame_backups\ame-backup-Y
 The restore verifies the archive authentication and each file checksum, checks that the target database is empty, imports the dump, and verifies the required `schools` table. A failed import may leave partial data in the new target database; do not configure the live application to use that database until the failure has been investigated.
 
 After confirming the restored data and files, configure the application to use the restored database and both printed private-file paths, then restart Apache. Keep the prior live database and files unchanged until the recovered instance has been validated. Record the restore test date and outcome as part of routine operations.
+
+## Routine backup, restore, and audit checks
+
+- **Daily:** confirm the scheduled backup task completed successfully, a new encrypted archive was created, and an off-host copy is available. Treat a missing archive or failed task as an operational incident; do not rely on file presence alone.
+- **Monthly:** run the restore procedure against a newly created, empty test database and separate private-file directories. Confirm the restored school records and open representative documents and facility photos. Record the archive tested, restore date, outcome, and any corrective action in the protected operations log. Never run a restore drill against the live database or live private-file directories.
+- **Monthly:** review the application audit log for schedule approvals, learner payments, school-issue priority and follow-up changes, attendance submissions, device enrollment approvals/revocations, and failed/denied access. Confirm the actor and school scope are expected, and escalate unexplained entries for investigation.
+- **After an incident or schema change:** perform an additional isolated restore test before relying on the backup for recovery.
+
+Use the School Issues follow-up workflow for school-scoped corrective actions (owner, next action, due date, and status). Keep system-wide backup keys, credentials, learner details, and sensitive incident evidence out of issue descriptions and audit metadata.

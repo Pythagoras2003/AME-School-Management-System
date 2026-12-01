@@ -9,6 +9,10 @@ header('Content-Type: application/json; charset=utf-8');
 $user = ame_require_api_user();
 $pdo = ame_db();
 
+class AttendanceConflictException extends RuntimeException
+{
+}
+
 if (!in_array($user['role_code'], ['TEACHER', 'PRINCIPAL', 'SECRETARY', 'SYSTEM_ADMIN'], true)) {
     http_response_code(403);
     echo json_encode(['success' => false, 'message' => 'Attendance and learner support are not available to this position.']);
@@ -83,7 +87,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         $attendanceTeacherClause = ' AND a.staff_member_id = :staff_id';
         $attendanceParams['staff_id'] = (int) $teacherStaff['id'];
     }
-    $attendanceStmt = $pdo->prepare('SELECT a.student_id, a.student_name, a.status, a.note
+    $attendanceStmt = $pdo->prepare('SELECT a.student_id, a.student_name, a.status, a.note, a.updated_at
         FROM student_attendance a
         WHERE a.school_id = :school_id AND a.academic_year_id = :year_id AND a.term = :term AND a.class_name = :class_name AND a.attendance_date = :date' . $attendanceSubjectClause . $attendanceTeacherClause);
     $attendanceStmt->execute($attendanceParams);
@@ -391,6 +395,71 @@ if ($action === 'save_attendance') {
         exit;
     }
 
+    $requestId = trim((string) ($_POST['offline_request_id'] ?? ''));
+    if ($requestId !== '' && preg_match('/^[a-f0-9-]{36}$/iD', $requestId) !== 1) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'message' => 'The offline sync identifier is invalid.']);
+        exit;
+    }
+    $offlineSync = ($_POST['offline_sync'] ?? '') === '1';
+    if ($offlineSync) {
+        $deviceId = trim((string) ($_POST['offline_device_id'] ?? ''));
+        $deviceToken = trim((string) ($_POST['offline_device_token'] ?? ''));
+        if ($requestId === '' || preg_match('/^[a-f0-9-]{36}$/iD', $deviceId) !== 1
+            || preg_match('/^[a-f0-9]{64}$/iD', $deviceToken) !== 1) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'An approved device credential is required to sync offline attendance.']);
+            exit;
+        }
+        $deviceStmt = $pdo->prepare("SELECT device_token_hash FROM managed_attendance_devices
+            WHERE device_id = :device_id AND school_id = :school_id AND user_id = :user_id AND status = 'approved'
+            LIMIT 1");
+        $deviceStmt->execute([
+            'device_id' => $deviceId,
+            'school_id' => (int) $teacherStaff['school_id'],
+            'user_id' => (int) $user['id'],
+        ]);
+        $deviceTokenHash = $deviceStmt->fetchColumn();
+        if (!$deviceTokenHash || !hash_equals($deviceTokenHash, hash('sha256', $deviceToken))) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'This browser is not approved for offline attendance. Contact your principal or AME administrator.']);
+            exit;
+        }
+        $pdo->prepare('UPDATE managed_attendance_devices SET last_seen_at = NOW()
+            WHERE device_id = :device_id AND school_id = :school_id AND user_id = :user_id AND status = \'approved\'')
+            ->execute([
+                'device_id' => $deviceId,
+                'school_id' => (int) $teacherStaff['school_id'],
+                'user_id' => (int) $user['id'],
+            ]);
+    }
+    $requestHash = hash('sha256', json_encode([
+        'year' => (int) $year,
+        'term' => (int) $term,
+        'class_name' => $className,
+        'subject' => $subject,
+        'date' => $date,
+        'rows' => $rows,
+    ], JSON_THROW_ON_ERROR));
+    if ($requestId !== '') {
+        $pdo->prepare('DELETE FROM offline_attendance_sync_requests WHERE expires_at < NOW()')->execute();
+        $requestStmt = $pdo->prepare('SELECT school_id, user_id, payload_hash, response_json
+            FROM offline_attendance_sync_requests WHERE request_id = :request_id LIMIT 1');
+        $requestStmt->execute(['request_id' => $requestId]);
+        $savedRequest = $requestStmt->fetch();
+        if ($savedRequest) {
+            if ((int) $savedRequest['school_id'] !== (int) $teacherStaff['school_id']
+                || (int) $savedRequest['user_id'] !== (int) $user['id']
+                || !hash_equals($savedRequest['payload_hash'], $requestHash)) {
+                http_response_code(409);
+                echo json_encode(['success' => false, 'message' => 'This offline sync identifier has already been used for a different submission.']);
+                exit;
+            }
+            echo $savedRequest['response_json'];
+            exit;
+        }
+    }
+
     try {
         $pdo->beginTransaction();
         $yearStmt = $pdo->prepare("INSERT INTO academic_years (school_id, name, starts_on, ends_on, status) VALUES (:school_id, :name, :starts_on, :ends_on, 'active') ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)");
@@ -403,7 +472,7 @@ if ($action === 'save_attendance') {
             WHERE r.school_id = :school_id AND r.staff_member_id = :staff_id AND r.academic_year_id = :year_id
               AND r.term = :term AND r.class_name = :class_name AND r.subject <=> :subject
               AND r.student_id = :student_id AND st.status = \'active\' LIMIT 1');
-        $existingCheck = $pdo->prepare('SELECT 1 FROM student_attendance
+        $existingCheck = $pdo->prepare('SELECT status, note, updated_at FROM student_attendance
             WHERE school_id = :school_id AND staff_member_id = :staff_id AND academic_year_id = :year_id
               AND term = :term AND class_name = :class_name AND subject <=> :subject
               AND student_id = :student_id AND attendance_date = :attendance_date LIMIT 1');
@@ -443,6 +512,17 @@ if ($action === 'save_attendance') {
             if (!$studentName) {
                 throw new DomainException('A learner is not in your selected class list. Refresh and retry.');
             }
+            $baseVersionProvided = array_key_exists('base_updated_at', $row);
+            $baseUpdatedAt = $row['base_updated_at'] ?? null;
+            $baseStatus = $row['base_status'] ?? null;
+            $baseNote = $row['base_note'] ?? null;
+            if ($baseVersionProvided && (
+                ($baseUpdatedAt !== null && (!is_string($baseUpdatedAt) || preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $baseUpdatedAt) !== 1))
+                || ($baseStatus !== null && !in_array($baseStatus, ['present', 'absent', 'late', 'excused'], true))
+                || ($baseNote !== null && (!is_string($baseNote) || strlen($baseNote) > 500))
+            )) {
+                throw new InvalidArgumentException('The attendance snapshot is invalid. Reload the class list and retry.');
+            }
             $attendanceData = [
                 'school_id' => (int) $teacherStaff['school_id'],
                 'staff_id' => (int) $teacherStaff['id'],
@@ -458,7 +538,20 @@ if ($action === 'save_attendance') {
                 'user_id' => (int) $user['id'],
             ];
             $existingCheck->execute($attendanceData);
-            if ($existingCheck->fetchColumn()) {
+            $existingAttendance = $existingCheck->fetch();
+            if ($baseVersionProvided) {
+                $hasSnapshot = $baseUpdatedAt !== null;
+                $hasExisting = (bool) $existingAttendance;
+                if ($hasSnapshot !== $hasExisting || ($hasSnapshot && (
+                    ($existingAttendance['updated_at'] !== $baseUpdatedAt
+                        && ($existingAttendance['status'] !== $baseStatus || (string) ($existingAttendance['note'] ?? '') !== (string) ($baseNote ?? '')))
+                    || $existingAttendance['status'] !== $baseStatus
+                    || (string) ($existingAttendance['note'] ?? '') !== (string) ($baseNote ?? '')
+                ))) {
+                    throw new AttendanceConflictException('Attendance changed after this class list was loaded. Reload the class list, review the latest entries, and submit again.');
+                }
+            }
+            if ($existingAttendance) {
                 $updateAttendance->execute($attendanceData);
             } else {
                 $insertAttendance->execute($attendanceData);
@@ -466,11 +559,29 @@ if ($action === 'save_attendance') {
             $saved++;
         }
         $pdo->prepare('INSERT INTO audit_events (school_id, actor_user_id, action_code, entity_type, entity_id, outcome, metadata, occurred_at) VALUES (:school_id, :actor_id, \'class_attendance_saved\', \'student_attendance\', :entity_id, \'success\', :metadata, NOW())')->execute(['school_id' => (int) $teacherStaff['school_id'], 'actor_id' => (int) $user['id'], 'entity_id' => $className . '|' . $date, 'metadata' => json_encode(['year' => $year, 'term' => $term, 'class_name' => $className, 'subject' => $subject, 'date' => $date, 'student_count' => $saved], JSON_THROW_ON_ERROR)]);
+        $response = ['success' => true, 'saved' => $saved, 'message' => $saved . ' attendance record(s) saved.'];
+        if ($requestId !== '') {
+            $requestInsert = $pdo->prepare('INSERT INTO offline_attendance_sync_requests
+                (request_id, school_id, user_id, payload_hash, response_json, expires_at)
+                VALUES (:request_id, :school_id, :user_id, :payload_hash, :response_json, DATE_ADD(NOW(), INTERVAL 7 DAY))');
+            $requestInsert->execute([
+                'request_id' => $requestId,
+                'school_id' => (int) $teacherStaff['school_id'],
+                'user_id' => (int) $user['id'],
+                'payload_hash' => $requestHash,
+                'response_json' => json_encode($response, JSON_THROW_ON_ERROR),
+            ]);
+        }
         $pdo->commit();
-        echo json_encode(['success' => true, 'saved' => $saved, 'message' => $saved . ' attendance record(s) saved.']);
+        echo json_encode($response);
     } catch (Throwable $error) {
         if ($pdo->inTransaction()) $pdo->rollBack();
         error_log('Class attendance save failed: ' . $error->getMessage());
+        if ($error instanceof AttendanceConflictException) {
+            http_response_code(409);
+            echo json_encode(['success' => false, 'message' => $error->getMessage()]);
+            exit;
+        }
         if ($error instanceof InvalidArgumentException || $error instanceof DomainException) {
             http_response_code(400);
             echo json_encode(['success' => false, 'message' => $error->getMessage()]);

@@ -69,7 +69,9 @@ if ($schoolId !== null) {
     $params['school_id'] = $schoolId;
 }
 
-$studentStmt = $pdo->prepare('SELECT st.id AS student_id, st.student_number, st.first_name, st.last_name, e.grade_or_class, e.term, s.id AS school_id, s.code AS school_code, s.name AS school_name, ay.id AS academic_year_id, ay.name AS academic_year
+$studentStmt = $pdo->prepare('SELECT st.id AS student_id, st.student_number, st.first_name, st.last_name, e.grade_or_class, e.term,
+        s.id AS school_id, s.code AS school_code, s.name AS school_name, s.postal_address,
+        s.phone AS school_phone, s.email AS school_email, ay.id AS academic_year_id, ay.name AS academic_year
     FROM enrolments e
     JOIN students st ON st.id = e.student_id AND st.school_id = e.school_id
     JOIN academic_years ay ON ay.id = e.academic_year_id AND ay.school_id = e.school_id
@@ -121,6 +123,10 @@ foreach ($students as $student) {
         'school_id' => (int) $student['school_id'],
         'school_code' => $student['school_code'],
         'school_name' => $student['school_name'],
+        'school_emblem' => ame_school_emblem_asset($student['school_code']),
+        'school_postal_address' => $student['postal_address'],
+        'school_phone' => $student['school_phone'],
+        'school_email' => $student['school_email'],
         'academic_year_id' => (int) $student['academic_year_id'],
         'academic_year' => $student['academic_year'],
         'term' => (int) $student['term'],

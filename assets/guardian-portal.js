@@ -11,6 +11,9 @@
     const messageForm = document.getElementById('message-form');
     let portalData = null;
     let selectedStudentId = 'all';
+    let replyReadObserver = null;
+    const markingReplyIds = new Set();
+    const failedReplyIds = new Set();
 
     const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, character => ({
         '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -41,6 +44,99 @@
             throw new Error(result.message || 'The request could not be completed.');
         }
         return result;
+    }
+
+    function updateNavigationBadge(id, count, label) {
+        const badge = document.getElementById(id);
+        const numericCount = Number(count);
+        if (!Number.isSafeInteger(numericCount) || numericCount < 0) {
+            badge.textContent = '!';
+            badge.hidden = false;
+            badge.title = `${label} count is unavailable.`;
+            badge.setAttribute('aria-label', badge.title);
+            return;
+        }
+        badge.textContent = numericCount > 99 ? '99+' : String(numericCount);
+        badge.hidden = numericCount === 0;
+        badge.title = `${numericCount} ${label}`;
+        badge.setAttribute('aria-label', badge.title);
+    }
+
+    function updateNavigationCounts(counts) {
+        updateNavigationBadge('guardian-replies-badge', counts.unread_reply_count, 'unread school replies');
+        updateNavigationBadge('guardian-meetings-badge', counts.pending_meeting_count, 'meetings awaiting your response');
+        updateNavigationBadge('guardian-notices-badge', counts.unread_notice_count, 'notices to review');
+    }
+
+    async function refreshNavigationCounts() {
+        if (!navigator.onLine || document.visibilityState !== 'visible') return;
+        try {
+            const result = await request(`${apiUrl}?action=notification_counts`);
+            updateNavigationCounts(result);
+        } catch (error) {
+            ['guardian-replies-badge', 'guardian-meetings-badge', 'guardian-notices-badge'].forEach(id => {
+                const badge = document.getElementById(id);
+                updateNavigationBadge(id, Number.NaN, badge.parentElement.textContent.trim());
+                badge.title = error.message || 'Guardian notifications could not be refreshed.';
+                badge.setAttribute('aria-label', badge.title);
+            });
+        }
+    }
+
+    function setActiveGuardianView(view) {
+        document.querySelectorAll('[data-guardian-view]').forEach(section => {
+            section.hidden = section.dataset.guardianView !== view;
+        });
+        document.querySelectorAll('[data-guardian-view-link]').forEach(link => {
+            const active = link.dataset.guardianViewLink === view;
+            link.classList.toggle('is-active', active);
+            if (active) link.setAttribute('aria-current', 'page');
+            else link.removeAttribute('aria-current');
+        });
+        if (view === 'messages') observeUnreadReplies();
+    }
+
+    async function markReplyRead(messageId, card) {
+        if (markingReplyIds.has(messageId) || failedReplyIds.has(messageId)) return;
+        markingReplyIds.add(messageId);
+        try {
+            const formData = new FormData();
+            formData.set('action', 'mark_reply_read');
+            formData.set('message_id', String(messageId));
+            await request(apiUrl, {
+                method: 'POST',
+                headers: { 'X-CSRF-Token': csrfToken },
+                body: formData
+            });
+            const message = (portalData?.messages || []).find(item => safeId(item.id) === messageId);
+            if (message) message.guardian_reply_read_at = new Date().toISOString();
+            card.classList.remove('has-unread-reply');
+            const marker = card.querySelector('.guardian-new-reply');
+            if (marker) marker.remove();
+            await refreshNavigationCounts();
+        } catch (error) {
+            failedReplyIds.add(messageId);
+            setStatus(error.message || 'The school reply could not be marked as read.', 'error');
+        } finally {
+            markingReplyIds.delete(messageId);
+        }
+    }
+
+    function observeUnreadReplies() {
+        if (replyReadObserver) replyReadObserver.disconnect();
+        if (!('IntersectionObserver' in window)) return;
+        replyReadObserver = new IntersectionObserver(entries => {
+            entries.forEach(entry => {
+                if (document.visibilityState !== 'visible' || !entry.isIntersecting || entry.intersectionRatio < 0.6) return;
+                const messageId = safeId(entry.target.dataset.messageId);
+                if (!messageId) return;
+                replyReadObserver.unobserve(entry.target);
+                markReplyRead(messageId, entry.target);
+            });
+        }, { threshold: [0.6] });
+        document.querySelectorAll('#messages-list .guardian-message-card.has-unread-reply').forEach(card => {
+            replyReadObserver.observe(card);
+        });
     }
 
     function selectedStudent() {
@@ -163,7 +259,17 @@
                 </div>
                 <details class="guardian-details">
                     <summary>Recent attendance · last 30 days</summary>
-                    ${rows.length ? `<ul>${rows.map(row => `<li><time>${escapeHtml(row.date)}</time><span class="status ${String(row.status).toLowerCase() === 'present' ? 'active' : ''}">${escapeHtml(readableStatus(row.status))}</span></li>`).join('')}</ul>`
+                    <p class="muted">Attendance is recorded by class or subject and may not represent a full day.</p>
+                    ${rows.length ? `<ul>${rows.map(row => `
+                        <li>
+                            <div><time>${escapeHtml(row.date)}</time><small>${escapeHtml(row.class_name ? `Class ${row.class_name}` : 'Class not recorded')}${row.subject ? ` · ${escapeHtml(row.subject)}` : ''}</small></div>
+                            <span class="status ${String(row.status).toLowerCase() === 'present' ? 'active' : ''}">${escapeHtml(readableStatus(row.status))}</span>
+                            ${String(row.status).toLowerCase() === 'absent'
+                                ? row.explanation_status
+                                    ? `<div class="guardian-attendance-explanation"><strong>${row.explanation_status === 'replied' ? 'School replied' : 'Explanation sent to school'}</strong>${row.explanation_reply ? `<p class="message-body">${escapeHtml(row.explanation_reply)}</p>` : ''}</div>`
+                                    : `<details class="guardian-attendance-explanation"><summary>Explain this recorded entry</summary><form data-attendance-explanation="${safeId(row.id)}"><label>Message to the school<textarea name="body" maxlength="2000" rows="2" required placeholder="Share any helpful context for this attendance entry."></textarea></label><button class="button secondary small" type="submit">Send explanation</button></form></details>`
+                                : ''}
+                        </li>`).join('')}</ul>`
                         : '<p class="muted">No attendance records are available for this period.</p>'}
                 </details>
             </section>
@@ -244,8 +350,10 @@
             selectedStudentId === 'all' || safeId(message.student_id) === safeId(selectedStudentId)
         );
         document.getElementById('thread-count').textContent = `${messages.length} message${messages.length === 1 ? '' : 's'}`;
-        document.getElementById('messages-list').innerHTML = messages.map(message => `
-            <article class="guardian-message-card">
+        document.getElementById('messages-list').innerHTML = messages.map(message => {
+            const hasUnreadReply = Boolean(message.staff_reply) && !message.guardian_reply_read_at;
+            return `
+            <article class="guardian-message-card${hasUnreadReply ? ' has-unread-reply' : ''}" data-message-id="${safeId(message.id)}">
                 <div class="guardian-message-heading">
                     <div><h3>${escapeHtml(message.subject)}</h3>
                         <small>${escapeHtml(message.school_name)} · ${escapeHtml(message.student_first_name)} ${escapeHtml(message.student_last_name)} · ${escapeHtml(message.created_at)}</small></div>
@@ -253,10 +361,11 @@
                 </div>
                 <p class="message-body">${escapeHtml(message.body)}</p>
                 ${message.staff_reply
-                    ? `<div class="guardian-school-reply"><strong>School reply</strong><p class="message-body">${escapeHtml(message.staff_reply)}</p><small>${escapeHtml(message.replied_at || '')}</small></div>`
+                    ? `<div class="guardian-school-reply"><strong>School reply</strong>${hasUnreadReply ? '<span class="guardian-new-reply">New reply · will mark read when viewed</span>' : ''}<p class="message-body">${escapeHtml(message.staff_reply)}</p><small>${escapeHtml(message.replied_at || '')}</small></div>`
                     : '<p class="guardian-waiting">Waiting for the school to reply.</p>'}
             </article>
-        `).join('') || '<p class="muted guardian-empty">You have not sent a message in this family view yet.</p>';
+        `}).join('') || '<p class="muted guardian-empty">You have not sent a message in this family view yet.</p>';
+        observeUnreadReplies();
     }
 
     function render(data) {
@@ -298,6 +407,11 @@
         document.getElementById('notices-badge').textContent = '—';
         document.getElementById('disciplinary-cases-badge').textContent = '—';
         document.getElementById('thread-count').textContent = '—';
+        ['guardian-replies-badge', 'guardian-meetings-badge', 'guardian-notices-badge'].forEach(id => {
+            const badge = document.getElementById(id);
+            badge.hidden = true;
+            badge.textContent = '';
+        });
         document.getElementById('message-student').replaceChildren();
         messageForm.reset();
         messageForm.querySelector('button[type="submit"]').disabled = true;
@@ -336,7 +450,9 @@
                 enterOfflineMode();
                 return;
             }
+            failedReplyIds.clear();
             render(data);
+            refreshNavigationCounts();
             setStatus(successMessage);
         } catch (error) {
             if (!navigator.onLine) {
@@ -354,9 +470,10 @@
         render(portalData);
     });
 
-    document.getElementById('message-shortcut').addEventListener('click', () => {
-        document.getElementById('message-school-section').scrollIntoView({ behavior: 'smooth', block: 'start' });
-        document.getElementById('message-body').focus({ preventScroll: true });
+    document.querySelector('.guardian-primary-nav').addEventListener('click', event => {
+        const target = event.target instanceof Element ? event.target.closest('[data-guardian-view-link]') : null;
+        if (!target) return;
+        setActiveGuardianView(target.dataset.guardianViewLink);
     });
 
     document.getElementById('reconnect-button').addEventListener('click', () => loadPortal());
@@ -424,11 +541,58 @@
         }
     });
 
+    liveData.addEventListener('submit', async event => {
+        const form = event.target instanceof Element ? event.target.closest('form[data-attendance-explanation]') : null;
+        if (!form) return;
+        event.preventDefault();
+        const button = form.querySelector('button[type="submit"]');
+        if (button.disabled || !navigator.onLine) {
+            if (!navigator.onLine) enterOfflineMode();
+            return;
+        }
+        button.disabled = true;
+        button.textContent = 'Sending…';
+        const formData = new FormData(form);
+        formData.set('action', 'send_attendance_explanation');
+        formData.set('attendance_id', form.dataset.attendanceExplanation);
+        try {
+            const result = await request(apiUrl, {
+                method: 'POST',
+                headers: { 'X-CSRF-Token': csrfToken },
+                body: formData
+            });
+            await loadPortal(result.message);
+        } catch (error) {
+            button.disabled = false;
+            button.textContent = 'Send explanation';
+            setStatus(error.message, 'error');
+        }
+    });
+
     window.addEventListener('offline', updateOnlineStatus);
     window.addEventListener('online', () => {
         updateOnlineStatus();
         loadPortal();
+        refreshNavigationCounts();
     });
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+            refreshNavigationCounts();
+            observeUnreadReplies();
+        }
+    });
+    document.getElementById('messages-list').addEventListener('click', event => {
+        if ('IntersectionObserver' in window) return;
+        const card = event.target instanceof Element
+            ? event.target.closest('.guardian-message-card.has-unread-reply')
+            : null;
+        if (card) markReplyRead(safeId(card.dataset.messageId), card);
+    });
+    window.setInterval(refreshNavigationCounts, 30000);
+    setActiveGuardianView('home');
     updateOnlineStatus();
-    if (navigator.onLine) loadPortal();
+    if (navigator.onLine) {
+        loadPortal();
+        refreshNavigationCounts();
+    }
 })();

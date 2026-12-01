@@ -37,6 +37,85 @@ function ame_student_audit(PDO $pdo, array $user, ?int $schoolId, string $action
     ]);
 }
 
+function ame_normalize_bulk_student_rows(array $rows): array
+{
+    $normalized = [];
+    $diagnostics = [];
+    $numberRows = [];
+    $nameRows = [];
+    $rowNumber = 0;
+    foreach ($rows as $row) {
+        $rowNumber++;
+        $sourceRow = is_array($row) && isset($row['source_row']) && filter_var($row['source_row'], FILTER_VALIDATE_INT)
+            ? max(1, (int) $row['source_row'])
+            : $rowNumber;
+        if (!is_array($row)) {
+            $diagnostics[] = ['row' => $sourceRow, 'severity' => 'error', 'message' => 'This row is not a learner record.'];
+            continue;
+        }
+
+        $number = trim((string) ($row['student_number'] ?? ''));
+        $firstName = trim((string) ($row['first_name'] ?? ''));
+        $lastName = trim((string) ($row['last_name'] ?? ''));
+        $fullName = trim((string) ($row['student_name'] ?? ''));
+        if ($firstName === '' && $lastName === '' && $fullName !== '') {
+            $parts = preg_split('/\s+/', $fullName, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+            if (count($parts) >= 2) {
+                $lastName = (string) array_pop($parts);
+                $firstName = implode(' ', $parts);
+            }
+        }
+        if ($firstName === '' || $lastName === '') {
+            $diagnostics[] = ['row' => $sourceRow, 'severity' => 'error', 'message' => 'Enter both a first name and a last name.'];
+            continue;
+        }
+        if (mb_strlen($number, 'UTF-8') > 60 || mb_strlen($firstName, 'UTF-8') > 100 || mb_strlen($lastName, 'UTF-8') > 100) {
+            $diagnostics[] = ['row' => $sourceRow, 'severity' => 'error', 'message' => 'Student number must be 60 characters or fewer and each name 100 characters or fewer.'];
+            continue;
+        }
+        $grade = trim((string) ($row['grade_or_class'] ?? ''));
+        if (mb_strlen($grade, 'UTF-8') > 80) {
+            $diagnostics[] = ['row' => $sourceRow, 'severity' => 'error', 'message' => 'Grade/form must be 80 characters or fewer.'];
+            continue;
+        }
+        if ($number === '') {
+            $diagnostics[] = ['row' => $sourceRow, 'severity' => 'warning', 'message' => 'A learner number will be generated during import.'];
+        }
+        if ($grade === '') {
+            $diagnostics[] = ['row' => $sourceRow, 'severity' => 'warning', 'message' => 'No grade/form supplied; this learner will be enrolled as Unassigned.'];
+        }
+        $nameKey = mb_strtolower(trim(preg_replace('/\s+/', ' ', $firstName . ' ' . $lastName) ?? ''), 'UTF-8');
+        if ($number !== '') {
+            $numberKey = mb_strtolower($number, 'UTF-8');
+            if (isset($numberRows[$numberKey])) {
+                $diagnostics[] = ['row' => $sourceRow, 'severity' => 'error', 'message' => 'This student number is repeated in the import.'];
+                $diagnostics[] = ['row' => $numberRows[$numberKey], 'severity' => 'error', 'message' => 'This student number is repeated in the import.'];
+            } else {
+                $numberRows[$numberKey] = $sourceRow;
+            }
+        }
+        if (isset($nameRows[$nameKey])) {
+            $diagnostics[] = ['row' => $sourceRow, 'severity' => 'warning', 'message' => 'This name appears more than once in the import; check the learner numbers. Records will not be merged automatically.'];
+            $diagnostics[] = ['row' => $nameRows[$nameKey], 'severity' => 'warning', 'message' => 'This name appears more than once in the import; check the learner numbers. Records will not be merged automatically.'];
+        } else {
+            $nameRows[$nameKey] = $sourceRow;
+        }
+        $normalized[] = [
+            'source_row' => $sourceRow,
+            'student_number' => $number,
+            'generated_student_number' => $number === '',
+            'first_name' => $firstName,
+            'last_name' => $lastName,
+            'grade_or_class' => $grade !== '' ? $grade : 'Unassigned',
+            'normalized_name' => $nameKey,
+        ];
+    }
+    if (!$normalized) {
+        $diagnostics[] = ['row' => 0, 'severity' => 'error', 'message' => 'No valid learner records were found.'];
+    }
+    return ['rows' => $normalized, 'diagnostics' => $diagnostics];
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     $year = filter_var($_GET['year'] ?? date('Y'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 2000, 'max_range' => 2100]]);
     $term = filter_var($_GET['term'] ?? 0, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 3]]);
@@ -194,7 +273,7 @@ if (!ame_verify_csrf($_SERVER['HTTP_X_CSRF_TOKEN'] ?? ($_POST['csrf_token'] ?? n
 }
 
 $action = (string) ($_POST['action'] ?? '');
-if ($user['role_code'] === 'SYSTEM_ADMIN' && in_array($action, ['create', 'bulk_import'], true)) {
+if ($user['role_code'] === 'SYSTEM_ADMIN' && in_array($action, ['create', 'bulk_import', 'validate_bulk_import'], true)) {
     ame_student_audit($pdo, $user, null, 'student_enrolment_write_denied', [
         'requested_action' => $action,
         'reason' => 'system_admin_cannot_create_learners',
@@ -218,6 +297,51 @@ $school = $schoolStmt->fetch();
 if (!$school) {
     http_response_code(404);
     echo json_encode(['success' => false, 'message' => 'School not found or inactive.']);
+    exit;
+}
+
+if ($action === 'validate_bulk_import') {
+    $rows = json_decode((string) ($_POST['students_json'] ?? ''), true);
+    if (!is_array($rows) || count($rows) < 1 || count($rows) > 1000) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'message' => 'Provide between 1 and 1000 learner rows.']);
+        exit;
+    }
+    $normalized = ame_normalize_bulk_student_rows($rows);
+    $diagnostics = $normalized['diagnostics'];
+    $findNumber = $pdo->prepare('SELECT first_name, last_name, status FROM students WHERE school_id = :school_id AND student_number = :number LIMIT 1');
+    $findName = $pdo->prepare('SELECT student_number FROM students
+        WHERE school_id = :school_id AND LOWER(TRIM(CONCAT(first_name, \' \', last_name))) = :name LIMIT 2');
+    foreach ($normalized['rows'] as $row) {
+        if ($row['student_number'] !== '') {
+            $findNumber->execute(['school_id' => $requestedSchoolId, 'number' => $row['student_number']]);
+            $existing = $findNumber->fetch();
+            if ($existing) {
+                $existingName = mb_strtolower(trim(preg_replace('/\s+/', ' ', $existing['first_name'] . ' ' . $existing['last_name']) ?? ''), 'UTF-8');
+                if ($existingName !== $row['normalized_name']) {
+                    $diagnostics[] = ['row' => $row['source_row'], 'severity' => 'error', 'message' => 'This learner number already belongs to a different name in this school. Review the register instead of overwriting identity details.'];
+                    continue;
+                }
+                if ($existing['status'] !== 'active') {
+                    $diagnostics[] = ['row' => $row['source_row'], 'severity' => 'error', 'message' => 'This learner number belongs to an inactive record. Use the existing learner record rather than reactivating it through import.'];
+                    continue;
+                }
+                $diagnostics[] = ['row' => $row['source_row'], 'severity' => 'warning', 'message' => 'This number and name already match a learner; the existing learner identity will be preserved and only the enrolment can be updated.'];
+                continue;
+            }
+        }
+        $findName->execute(['school_id' => $requestedSchoolId, 'name' => $row['normalized_name']]);
+        $nameMatches = $findName->fetchAll();
+        if ($nameMatches) {
+            $diagnostics[] = ['row' => $row['source_row'], 'severity' => 'warning', 'message' => 'A learner with this name already exists in the school. Check the student number; possible duplicates are never merged automatically.'];
+        }
+    }
+    echo json_encode([
+        'success' => true,
+        'valid' => !array_filter($diagnostics, static fn(array $item): bool => $item['severity'] === 'error'),
+        'diagnostics' => $diagnostics,
+        'valid_row_count' => count($normalized['rows']),
+    ]);
     exit;
 }
 
@@ -342,47 +466,34 @@ if ($action === 'bulk_import') {
         exit;
     }
 
-    $normalized = [];
-    $reservedNumbers = [];
-    foreach ($rows as $row) {
-        if (!is_array($row)) continue;
-        $number = trim((string) ($row['student_number'] ?? ''));
-        $firstName = trim((string) ($row['first_name'] ?? ''));
-        $lastName = trim((string) ($row['last_name'] ?? ''));
-        $grade = trim((string) ($row['grade_or_class'] ?? ''));
-        if ($firstName === '' && $lastName === '') {
-            $parts = preg_split('/\s+/', trim((string) ($row['student_name'] ?? '')), -1, PREG_SPLIT_NO_EMPTY);
-            $lastName = array_pop($parts) ?: '';
-            $firstName = implode(' ', $parts);
-        }
-        if ($firstName === '' || $lastName === '') continue;
-        if (strlen($number) > 60) {
-            http_response_code(400);
-            echo json_encode(['success' => false, 'message' => 'Student numbers must be 60 characters or fewer.']);
-            exit;
-        }
-        if ($number !== '') {
-            $numberKey = mb_strtolower($number, 'UTF-8');
-            if (isset($reservedNumbers[$numberKey])) {
-                http_response_code(400);
-                echo json_encode(['success' => false, 'message' => 'The import contains the same student number more than once. Correct the file and retry.']);
-                exit;
-            }
-            $reservedNumbers[$numberKey] = true;
-        }
-        $normalized[] = [
-            'student_number' => $number,
-            'generated_student_number' => $number === '',
-            'first_name' => $firstName,
-            'last_name' => $lastName,
-            'grade_or_class' => $grade ?: 'Unassigned',
-        ];
+    $normalization = ame_normalize_bulk_student_rows($rows);
+    $normalized = $normalization['rows'];
+    $errors = array_values(array_filter($normalization['diagnostics'], static fn(array $item): bool => $item['severity'] === 'error'));
+    if ($errors) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'message' => 'Import has row errors. ' . $errors[0]['message'], 'diagnostics' => $errors]);
+        exit;
     }
 
-    if (!$normalized) {
-        http_response_code(400);
-        echo json_encode(['success' => false, 'message' => 'No valid student records were found.']);
-        exit;
+    $findNumber = $pdo->prepare('SELECT id, first_name, last_name, status FROM students WHERE school_id = :school_id AND student_number = :number LIMIT 1');
+    foreach ($normalized as $row) {
+        if ($row['student_number'] !== '') {
+            $findNumber->execute(['school_id' => $requestedSchoolId, 'number' => $row['student_number']]);
+            $existing = $findNumber->fetch();
+            if ($existing) {
+                $existingName = mb_strtolower(trim(preg_replace('/\s+/', ' ', $existing['first_name'] . ' ' . $existing['last_name']) ?? ''), 'UTF-8');
+                if ($existingName !== $row['normalized_name'] || $existing['status'] !== 'active') {
+                    http_response_code(409);
+                    echo json_encode(['success' => false, 'message' => 'Row ' . $row['source_row'] . ': this number does not match an active learner with the same name. Review the register instead of overwriting identity details.']);
+                    exit;
+                }
+                continue;
+            }
+        }
+    }
+    $reservedNumbers = [];
+    foreach ($normalized as $row) {
+        if ($row['student_number'] !== '') $reservedNumbers[mb_strtolower($row['student_number'], 'UTF-8')] = true;
     }
 
     try {
@@ -392,10 +503,10 @@ if ($action === 'bulk_import') {
         $yearId = (int) $pdo->lastInsertId();
 
         $created = 0;
-        $updated = 0;
+        $matched = 0;
         $generatedSequence = 1;
         $usedNumbers = [];
-        $find = $pdo->prepare('SELECT id FROM students WHERE school_id = :school_id AND student_number = :number LIMIT 1');
+        $find = $pdo->prepare('SELECT id, first_name, last_name, status FROM students WHERE school_id = :school_id AND student_number = :number LIMIT 1');
         foreach ($normalized as $row) {
             if ($row['generated_student_number']) {
                 do {
@@ -415,25 +526,29 @@ if ($action === 'bulk_import') {
             }
             $usedNumbers[$numberKey] = true;
             $find->execute(['school_id' => $requestedSchoolId, 'number' => $row['student_number']]);
-            $studentId = (int) $find->fetchColumn();
-            if ($studentId > 0) {
+            $existing = $find->fetch();
+            if ($existing) {
                 if ($row['generated_student_number']) {
                     throw new DomainException('A generated student number was claimed by another record. Retry the import.');
                 }
-                $pdo->prepare('UPDATE students SET first_name = :first_name, last_name = :last_name, status = \'active\' WHERE id = :id AND school_id = :school_id')->execute(['first_name' => $row['first_name'], 'last_name' => $row['last_name'], 'id' => $studentId, 'school_id' => $requestedSchoolId]);
-                $updated++;
+                $existingName = mb_strtolower(trim(preg_replace('/\s+/', ' ', $existing['first_name'] . ' ' . $existing['last_name']) ?? ''), 'UTF-8');
+                if ($existingName !== $row['normalized_name'] || $existing['status'] !== 'active') {
+                    throw new DomainException('Row ' . $row['source_row'] . ': this number does not match an active learner with the same name. Review the register instead of overwriting identity details.');
+                }
+                $studentId = (int) $existing['id'];
+                $matched++;
             } else {
                 $insert = $pdo->prepare("INSERT INTO students (school_id, student_number, first_name, last_name, status) VALUES (:school_id, :number, :first_name, :last_name, 'active')");
                 $insert->execute(['school_id' => $requestedSchoolId, 'number' => $row['student_number'], 'first_name' => $row['first_name'], 'last_name' => $row['last_name']]);
                 $studentId = (int) $pdo->lastInsertId();
                 $created++;
             }
-            $enrol = $pdo->prepare("INSERT INTO enrolments (school_id, student_id, academic_year_id, term, grade_or_class, enrolment_status) VALUES (:school_id, :student_id, :year_id, :term, :grade, 'enrolled') ON DUPLICATE KEY UPDATE grade_or_class = VALUES(grade_or_class), enrolment_status = 'enrolled'");
+            $enrol = $pdo->prepare("INSERT INTO enrolments (school_id, student_id, academic_year_id, term, grade_or_class, enrolment_status) VALUES (:school_id, :student_id, :year_id, :term, :grade, 'enrolled') ON DUPLICATE KEY UPDATE grade_or_class = VALUES(grade_or_class)");
             $enrol->execute(['school_id' => $requestedSchoolId, 'student_id' => $studentId, 'year_id' => $yearId, 'term' => $term, 'grade' => $row['grade_or_class']]);
         }
-        ame_student_audit($pdo, $user, $requestedSchoolId, 'bulk_student_import', ['academic_year' => (int) $year, 'term' => $term, 'created' => $created, 'updated' => $updated]);
+        ame_student_audit($pdo, $user, $requestedSchoolId, 'bulk_student_import', ['academic_year' => (int) $year, 'term' => $term, 'created' => $created, 'matched_existing' => $matched]);
         $pdo->commit();
-        echo json_encode(['success' => true, 'created' => $created, 'updated' => $updated, 'message' => $created . ' new learners created and ' . $updated . ' existing learners updated.']);
+        echo json_encode(['success' => true, 'created' => $created, 'matched' => $matched, 'message' => $created . ' new learners created and ' . $matched . ' existing learner records matched. Existing learner identities and non-current enrolment statuses were preserved.']);
     } catch (Throwable $error) {
         if ($pdo->inTransaction()) $pdo->rollBack();
         if ($error instanceof DomainException || $error instanceof InvalidArgumentException) {
@@ -441,7 +556,7 @@ if ($action === 'bulk_import') {
             echo json_encode(['success' => false, 'message' => $error->getMessage()]);
             exit;
         }
-        if ($error instanceof PDOException && $error->getCode() === '23000') {
+        if ($error instanceof PDOException && isset($error->errorInfo[0]) && $error->errorInfo[0] === '23000') {
             http_response_code(409);
             echo json_encode(['success' => false, 'message' => 'A learner number or enrolment was claimed by another import. Retry after reviewing the school register.']);
             exit;

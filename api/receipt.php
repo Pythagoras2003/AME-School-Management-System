@@ -99,7 +99,7 @@ $slugMap = [
 
 $schoolCode = $slugMap[$rawSchoolId] ?? $rawSchoolId;
 $pdo = ame_db();
-$schoolStmt = $pdo->prepare('SELECT id, name FROM schools WHERE code = :code OR id = :id LIMIT 1');
+$schoolStmt = $pdo->prepare('SELECT id, code, name FROM schools WHERE code = :code OR id = :id LIMIT 1');
 $schoolStmt->execute(['code' => $schoolCode, 'id' => (int) $rawSchoolId]);
 $school = $schoolStmt->fetch();
 
@@ -111,6 +111,12 @@ if (!$school) {
 if (!$actorUser['is_admin'] && (int) $school['id'] !== (int) $actorUser['school_id']) {
     http_response_code(403);
     echo json_encode(['success' => false, 'message' => 'This account cannot record receipts for another school.']);
+    exit;
+}
+if ($transactionType === 'income' && $receiptType === 'School Fees'
+    && (in_array($school['code'], ['AME-HS-01', 'AME-HS-02'], true) || str_starts_with($school['code'], 'AME-PR-'))) {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'message' => 'Use the learner charge ledger for approved non-tuition charges or primary construction contributions. Tuition is not collected through this system.']);
     exit;
 }
 

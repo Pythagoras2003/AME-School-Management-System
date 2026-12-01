@@ -162,6 +162,42 @@ CREATE TABLE IF NOT EXISTS academic_years (
     CONSTRAINT chk_academic_years_dates CHECK (ends_on >= starts_on)
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS school_term_reports (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    school_id BIGINT UNSIGNED NOT NULL,
+    academic_year_id BIGINT UNSIGNED NOT NULL,
+    term TINYINT UNSIGNED NOT NULL,
+    enrolled_learners SMALLINT UNSIGNED NULL,
+    teaching_staff SMALLINT UNSIGNED NULL,
+    non_teaching_staff SMALLINT UNSIGNED NULL,
+    achievements TEXT NULL,
+    academic_update TEXT NULL,
+    spirituality_community_update TEXT NULL,
+    food_security_update TEXT NULL,
+    infrastructure_update TEXT NULL,
+    staff_developments TEXT NULL,
+    challenges TEXT NULL,
+    support_requested TEXT NULL,
+    next_term_plans TEXT NULL,
+    status ENUM('draft', 'submitted', 'changes_requested', 'approved') NOT NULL DEFAULT 'draft',
+    submitted_by_user_id BIGINT UNSIGNED NULL,
+    submitted_at DATETIME NULL,
+    review_note VARCHAR(2000) NULL,
+    reviewed_by_user_id BIGINT UNSIGNED NULL,
+    reviewed_at DATETIME NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_school_term_reports_period (school_id, academic_year_id, term),
+    UNIQUE KEY uq_school_term_reports_id_school (id, school_id),
+    KEY idx_school_term_reports_status (status, academic_year_id, term),
+    CONSTRAINT fk_school_term_reports_school FOREIGN KEY (school_id) REFERENCES schools (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    CONSTRAINT fk_school_term_reports_year_school FOREIGN KEY (academic_year_id, school_id) REFERENCES academic_years (id, school_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    CONSTRAINT fk_school_term_reports_submitter FOREIGN KEY (submitted_by_user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE SET NULL,
+    CONSTRAINT fk_school_term_reports_reviewer FOREIGN KEY (reviewed_by_user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE SET NULL,
+    CONSTRAINT chk_school_term_reports_term CHECK (term BETWEEN 1 AND 3)
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS students (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     school_id BIGINT UNSIGNED NOT NULL,
@@ -306,6 +342,7 @@ CREATE TABLE IF NOT EXISTS student_attendance (
     submitted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
+    UNIQUE KEY uq_student_attendance_id_school (id, school_id),
     KEY idx_student_attendance_student_period (student_id, school_id, academic_year_id, term, attendance_date),
     KEY idx_student_attendance_school_date (school_id, attendance_date),
     CONSTRAINT fk_student_attendance_school FOREIGN KEY (school_id) REFERENCES schools (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
@@ -490,6 +527,65 @@ CREATE TABLE IF NOT EXISTS financial_transactions (
     CONSTRAINT chk_financial_transactions_amount CHECK (amount >= 0)
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS school_charge_schedules (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    school_id BIGINT UNSIGNED NOT NULL,
+    academic_year_id BIGINT UNSIGNED NOT NULL,
+    charge_type ENUM('approved_non_tuition', 'construction_contribution') NOT NULL,
+    name VARCHAR(160) NOT NULL,
+    amount DECIMAL(14, 2) NOT NULL,
+    approval_reference VARCHAR(160) NOT NULL,
+    status ENUM('draft', 'approved', 'closed') NOT NULL DEFAULT 'draft',
+    created_by_user_id BIGINT UNSIGNED NOT NULL,
+    approved_by_user_id BIGINT UNSIGNED NULL,
+    approved_at DATETIME NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_school_charge_schedules_id_school (id, school_id),
+    UNIQUE KEY uq_school_charge_schedules_name (school_id, academic_year_id, charge_type, name),
+    KEY idx_school_charge_schedules_year_status (school_id, academic_year_id, status),
+    CONSTRAINT fk_school_charge_schedules_school FOREIGN KEY (school_id) REFERENCES schools (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    CONSTRAINT fk_school_charge_schedules_year FOREIGN KEY (academic_year_id, school_id) REFERENCES academic_years (id, school_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    CONSTRAINT fk_school_charge_schedules_creator FOREIGN KEY (created_by_user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    CONSTRAINT fk_school_charge_schedules_approver FOREIGN KEY (approved_by_user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    CONSTRAINT chk_school_charge_schedules_amount CHECK (amount > 0)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS learner_charges (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    school_id BIGINT UNSIGNED NOT NULL,
+    schedule_id BIGINT UNSIGNED NOT NULL,
+    student_id BIGINT UNSIGNED NOT NULL,
+    amount_due DECIMAL(14, 2) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_learner_charges_schedule_student (schedule_id, student_id),
+    UNIQUE KEY uq_learner_charges_id_school (id, school_id),
+    KEY idx_learner_charges_student (school_id, student_id),
+    CONSTRAINT fk_learner_charges_schedule FOREIGN KEY (schedule_id, school_id) REFERENCES school_charge_schedules (id, school_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    CONSTRAINT fk_learner_charges_student FOREIGN KEY (student_id, school_id) REFERENCES students (id, school_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    CONSTRAINT chk_learner_charges_amount CHECK (amount_due > 0)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS learner_charge_payments (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    school_id BIGINT UNSIGNED NOT NULL,
+    learner_charge_id BIGINT UNSIGNED NOT NULL,
+    financial_transaction_id BIGINT UNSIGNED NOT NULL,
+    amount DECIMAL(14, 2) NOT NULL,
+    payment_channel VARCHAR(80) NOT NULL,
+    recorded_by_user_id BIGINT UNSIGNED NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_learner_charge_payments_transaction (financial_transaction_id),
+    KEY idx_learner_charge_payments_charge (learner_charge_id, school_id, created_at),
+    CONSTRAINT fk_learner_charge_payments_charge FOREIGN KEY (learner_charge_id, school_id) REFERENCES learner_charges (id, school_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    CONSTRAINT fk_learner_charge_payments_transaction FOREIGN KEY (financial_transaction_id) REFERENCES financial_transactions (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    CONSTRAINT fk_learner_charge_payments_recorder FOREIGN KEY (recorded_by_user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    CONSTRAINT chk_learner_charge_payments_amount CHECK (amount > 0)
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS school_budgets (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     school_id BIGINT UNSIGNED NOT NULL,
@@ -527,6 +623,65 @@ CREATE TABLE IF NOT EXISTS facilities (
     CONSTRAINT fk_facilities_school
         FOREIGN KEY (school_id) REFERENCES schools (id)
         ON UPDATE RESTRICT ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS school_issues (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    school_id BIGINT UNSIGNED NOT NULL,
+    category ENUM('water', 'sanitation', 'infrastructure', 'teaching_resources', 'safety', 'utilities', 'other') NOT NULL,
+    title VARCHAR(160) NOT NULL,
+    description VARCHAR(2000) NOT NULL,
+    priority ENUM('low', 'normal', 'high', 'urgent') NOT NULL DEFAULT 'normal',
+    next_action VARCHAR(1000) NULL,
+    owner_staff_member_id BIGINT UNSIGNED NULL,
+    due_date DATE NULL,
+    status ENUM('open', 'in_progress', 'resolved', 'closed') NOT NULL DEFAULT 'open',
+    reported_by_user_id BIGINT UNSIGNED NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_school_issues_id_school (id, school_id),
+    KEY idx_school_issues_status_due (school_id, status, due_date),
+    KEY idx_school_issues_owner (owner_staff_member_id, school_id, status),
+    CONSTRAINT fk_school_issues_school FOREIGN KEY (school_id) REFERENCES schools (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    CONSTRAINT fk_school_issues_owner FOREIGN KEY (owner_staff_member_id, school_id) REFERENCES staff_members (id, school_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    CONSTRAINT fk_school_issues_reporter FOREIGN KEY (reported_by_user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS offline_attendance_sync_requests (
+    request_id CHAR(36) NOT NULL,
+    school_id BIGINT UNSIGNED NOT NULL,
+    user_id BIGINT UNSIGNED NOT NULL,
+    payload_hash CHAR(64) NOT NULL,
+    response_json JSON NOT NULL,
+    expires_at DATETIME NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (request_id),
+    KEY idx_offline_attendance_expiry (expires_at),
+    KEY idx_offline_attendance_user (user_id, school_id, created_at),
+    CONSTRAINT fk_offline_attendance_school FOREIGN KEY (school_id) REFERENCES schools (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    CONSTRAINT fk_offline_attendance_user FOREIGN KEY (user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS managed_attendance_devices (
+    device_id CHAR(36) NOT NULL,
+    school_id BIGINT UNSIGNED NOT NULL,
+    user_id BIGINT UNSIGNED NOT NULL,
+    device_label VARCHAR(120) NOT NULL,
+    device_token_hash CHAR(64) NOT NULL,
+    status ENUM('pending', 'approved', 'revoked') NOT NULL DEFAULT 'pending',
+    requested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    approved_by_user_id BIGINT UNSIGNED NULL,
+    approved_at DATETIME NULL,
+    last_seen_at DATETIME NULL,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (device_id),
+    UNIQUE KEY uq_managed_attendance_device_token (device_token_hash),
+    KEY idx_managed_attendance_devices_school_status (school_id, status, requested_at),
+    KEY idx_managed_attendance_devices_user (user_id, school_id, status),
+    CONSTRAINT fk_managed_attendance_devices_school FOREIGN KEY (school_id) REFERENCES schools (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    CONSTRAINT fk_managed_attendance_devices_user FOREIGN KEY (user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    CONSTRAINT fk_managed_attendance_devices_approver FOREIGN KEY (approved_by_user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE RESTRICT
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS facility_maintenance (
@@ -672,6 +827,7 @@ CREATE TABLE IF NOT EXISTS documents (
     checksum_sha256 CHAR(64) NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
+    UNIQUE KEY uq_documents_id_school (id, school_id),
     UNIQUE KEY uq_documents_storage_key (storage_key),
     KEY idx_documents_school_category (school_id, category),
     KEY idx_documents_expiry (school_id, expires_on),
@@ -684,6 +840,19 @@ CREATE TABLE IF NOT EXISTS documents (
     CONSTRAINT fk_documents_verifier
         FOREIGN KEY (verified_by_user_id) REFERENCES users (id)
         ON UPDATE RESTRICT ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS school_term_report_documents (
+    report_id BIGINT UNSIGNED NOT NULL,
+    school_id BIGINT UNSIGNED NOT NULL,
+    document_id BIGINT UNSIGNED NOT NULL,
+    linked_by_user_id BIGINT UNSIGNED NULL,
+    linked_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (report_id, document_id),
+    KEY idx_school_term_report_documents_school (school_id, report_id),
+    CONSTRAINT fk_school_term_report_documents_report FOREIGN KEY (report_id, school_id) REFERENCES school_term_reports (id, school_id) ON UPDATE RESTRICT ON DELETE CASCADE,
+    CONSTRAINT fk_school_term_report_documents_document FOREIGN KEY (document_id, school_id) REFERENCES documents (id, school_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    CONSTRAINT fk_school_term_report_documents_linker FOREIGN KEY (linked_by_user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS academic_report_cards (
@@ -826,19 +995,26 @@ CREATE TABLE IF NOT EXISTS guardian_messages (
     guardian_user_id BIGINT UNSIGNED NOT NULL,
     student_id BIGINT UNSIGNED NOT NULL,
     school_id BIGINT UNSIGNED NOT NULL,
+    attendance_id BIGINT UNSIGNED NULL,
+    message_type ENUM('general', 'absence_explanation') NOT NULL DEFAULT 'general',
     subject VARCHAR(160) NOT NULL,
     body TEXT NOT NULL,
     staff_reply TEXT NULL,
     replied_by_user_id BIGINT UNSIGNED NULL,
     replied_at DATETIME NULL,
+    guardian_reply_read_at DATETIME NULL,
     status ENUM('open', 'replied', 'closed') NOT NULL DEFAULT 'open',
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
+    UNIQUE KEY uq_guardian_message_attendance (guardian_user_id, attendance_id),
     KEY idx_guardian_messages_school_status (school_id, status, created_at),
     KEY idx_guardian_messages_guardian (guardian_user_id, created_at),
+    KEY idx_guardian_messages_guardian_reply_read (guardian_user_id, guardian_reply_read_at),
+    KEY idx_guardian_messages_attendance (attendance_id, school_id),
     CONSTRAINT fk_guardian_messages_guardian FOREIGN KEY (guardian_user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
     CONSTRAINT fk_guardian_messages_student_school FOREIGN KEY (student_id, school_id) REFERENCES students (id, school_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    CONSTRAINT fk_guardian_messages_attendance_school FOREIGN KEY (attendance_id, school_id) REFERENCES student_attendance (id, school_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
     CONSTRAINT fk_guardian_messages_replier FOREIGN KEY (replied_by_user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE SET NULL
 ) ENGINE=InnoDB;
 

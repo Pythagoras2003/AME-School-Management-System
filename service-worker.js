@@ -1,12 +1,13 @@
 'use strict';
 
-const CACHE_NAME = 'ame-static-shell-v3';
+const CACHE_NAME = 'ame-static-shell-v5';
 const CACHE_PREFIX = 'ame-static-shell-';
 const SCOPE_URL = self.registration.scope;
 const OFFLINE_URL = new URL('offline.html', SCOPE_URL).href;
 const STATIC_URLS = [
     OFFLINE_URL,
-    new URL('assets/offline.css', SCOPE_URL).href
+    new URL('assets/offline.css', SCOPE_URL).href,
+    new URL('assets/offline.css?v=5', SCOPE_URL).href
 ];
 const APP_ROUTES = new Set(['index.php', 'login.php', 'guardian.php', 'guardian-management.php']);
 

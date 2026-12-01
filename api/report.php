@@ -203,7 +203,8 @@ if ($type === 'school_overview') {
     }
 
     $schoolStmt = $pdo->prepare(
-        'SELECT s.code, s.name, s.category, r.name AS region, c.name AS constituency
+        'SELECT s.code, s.name, s.category, s.postal_address, s.phone, s.email, s.fax_cell_phone,
+                r.name AS region, c.name AS constituency
          FROM schools s
          LEFT JOIN regions r ON r.id = s.region_id
          LEFT JOIN constituencies c ON c.id = s.constituency_id
@@ -218,6 +219,9 @@ if ($type === 'school_overview') {
         echo json_encode(['success' => false, 'message' => 'School not found.']);
         exit;
     }
+    $school['emblem_url'] = ($emblemAsset = ame_school_emblem_asset((string) $school['code'])) !== null
+        ? ame_app_url($emblemAsset)
+        : null;
 
     $currentStudentsStmt = $pdo->prepare(
         "SELECT status, COUNT(*) AS total
@@ -295,6 +299,16 @@ if ($type === 'school_overview') {
     foreach ($staffStmt->fetchAll() as $row) {
         $staffCounts[$row['staff_category']] = (int) $row['total'];
     }
+    $qualificationStmt = $pdo->prepare(
+        "SELECT qualification, COUNT(*) AS total
+         FROM staff_members
+         WHERE school_id = :school_id AND staff_category = 'teaching' AND status = 'active'
+           AND qualification IS NOT NULL AND TRIM(qualification) <> ''
+         GROUP BY qualification
+         ORDER BY qualification"
+    );
+    $qualificationStmt->execute(['school_id' => (int) $requestedSchool]);
+    $staffQualifications = $qualificationStmt->fetchAll();
 
     $facilitiesStmt = $pdo->prepare(
         'SELECT facility_type, condition_status, COUNT(*) AS total
@@ -366,6 +380,7 @@ if ($type === 'school_overview') {
             'completed_this_term' => $enrolmentStatuses['completed'] ?? 0,
         ],
         'staff' => $staffCounts,
+        'staff_qualifications' => $staffQualifications,
         'class_reports' => $classReports,
         'assessment' => [
             'marks_recorded' => (int) ($assessment['mark_count'] ?? 0),
@@ -530,20 +545,24 @@ if ($format === 'csv') {
     header('Content-Type: text/csv; charset=utf-8');
     header('Content-Disposition: attachment; filename="' . $filename . '"');
     $output = fopen('php://output', 'wb');
+    fwrite($output, "\xEF\xBB\xBFsep=,\r\n");
+    $writeCsvRow = static function (array $fields) use ($output): void {
+        fputcsv($output, $fields, ',', '"', '', "\r\n");
+    };
     if ($type === 'finance') {
-        fputcsv($output, ['School', 'School Code', 'Date', 'Type', 'Category', 'Description', 'Amount', 'Currency', 'Reference']);
+        $writeCsvRow(['School', 'School Code', 'Date', 'Type', 'Category', 'Description', 'Amount', 'Currency', 'Reference']);
         foreach ($rows as $row) {
-            fputcsv($output, array_values($row));
+            $writeCsvRow(array_values($row));
         }
     } elseif ($type === 'receipt_history') {
-        fputcsv($output, ['School', 'School Code', 'Transaction Date', 'Recorded At', 'Receipt Type', 'Description', 'Amount', 'Currency', 'Reference', 'Payment Channel']);
+        $writeCsvRow(['School', 'School Code', 'Transaction Date', 'Recorded At', 'Receipt Type', 'Description', 'Amount', 'Currency', 'Reference', 'Payment Channel']);
         foreach ($rows as $row) {
-            fputcsv($output, array_values($row));
+            $writeCsvRow(array_values($row));
         }
     } else {
-        fputcsv($output, ['School', 'School Code', 'Academic Year', 'Term', 'Student Number', 'First Name', 'Last Name', 'Grade/Class', 'Status', 'Outcome']);
+        $writeCsvRow(['School', 'School Code', 'Academic Year', 'Term', 'Student Number', 'First Name', 'Last Name', 'Grade/Class', 'Status', 'Outcome']);
         foreach ($rows as $row) {
-            fputcsv($output, array_values($row));
+            $writeCsvRow(array_values($row));
         }
     }
     fclose($output);

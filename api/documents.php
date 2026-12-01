@@ -152,6 +152,24 @@ if ($schoolId < 1) {
     echo json_encode(['success' => false, 'message' => 'Select an authorized school.']);
     exit;
 }
+$termReportId = trim((string) ($_POST['school_term_report_id'] ?? ''));
+if ($termReportId !== '') {
+    $termReportId = filter_var($termReportId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+    $unauthorizedReportUploader = !$user['is_admin'] && $user['role_code'] !== 'PRINCIPAL';
+    if (!$termReportId || $category !== 'School Report' || $unauthorizedReportUploader) {
+        http_response_code(403);
+        echo json_encode(['success' => false, 'message' => 'Only principals can attach school-report evidence to their school report.']);
+        exit;
+    }
+    $reportCheck = $pdo->prepare("SELECT id FROM school_term_reports
+        WHERE id = :report_id AND school_id = :school_id AND status IN ('draft', 'changes_requested') LIMIT 1");
+    $reportCheck->execute(['report_id' => $termReportId, 'school_id' => $schoolId]);
+    if (!$reportCheck->fetchColumn()) {
+        http_response_code(409);
+        echo json_encode(['success' => false, 'message' => 'Evidence can only be attached to a draft or returned report for the selected school.']);
+        exit;
+    }
+}
 if (!isset($_FILES['document'])) {
     http_response_code(400);
     echo json_encode(['success' => false, 'message' => 'Select a PDF, Word document, or image.']);
@@ -390,6 +408,16 @@ try {
         'checksum' => hash_file('sha256', $destination),
     ]);
     $documentId = (int) $pdo->lastInsertId();
+    if ($termReportId) {
+        $link = $pdo->prepare('INSERT INTO school_term_report_documents (report_id, school_id, document_id, linked_by_user_id)
+            VALUES (:report_id, :school_id, :document_id, :user_id)');
+        $link->execute([
+            'report_id' => (int) $termReportId,
+            'school_id' => $schoolId,
+            'document_id' => $documentId,
+            'user_id' => (int) $user['id'],
+        ]);
+    }
     $audit = $pdo->prepare('INSERT INTO audit_events (school_id, actor_user_id, action_code, entity_type, entity_id, outcome, metadata, occurred_at)
         VALUES (:school_id, :actor_id, \'document_uploaded\', \'document\', :entity_id, \'success\', :metadata, NOW())');
     $audit->execute([
@@ -398,6 +426,7 @@ try {
         'entity_id' => (string) $documentId,
         'metadata' => json_encode([
             'category' => $category,
+            'school_term_report_id' => $termReportId ? (int) $termReportId : null,
             'media_type' => $storedMime,
             'file_size_bytes' => (int) $storedSize,
             'expires_on' => $expiresOn !== '' ? $expiresOn : null,

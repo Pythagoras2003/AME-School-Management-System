@@ -34,6 +34,54 @@ function ame_guardian_portal_audit(PDO $pdo, int $guardianId, int $schoolId, str
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+    if (in_array($_GET['action'] ?? '', ['message_count', 'notification_counts'], true)) {
+        $unreadReplies = $pdo->prepare("SELECT COUNT(*)
+            FROM guardian_messages m
+            JOIN schools sc ON sc.id = m.school_id AND sc.status = 'active'
+            JOIN students st ON st.id = m.student_id AND st.school_id = m.school_id
+            WHERE m.guardian_user_id = :guardian_id
+              AND m.staff_reply IS NOT NULL AND m.guardian_reply_read_at IS NULL
+              AND EXISTS (SELECT 1 FROM guardian_student_links l WHERE l.guardian_user_id = m.guardian_user_id
+                  AND l.student_id = m.student_id AND l.school_id = m.school_id AND l.status = 'active'
+                  AND EXISTS (SELECT 1 FROM user_assignments ua JOIN roles guardian_role ON guardian_role.id = ua.role_id
+                      WHERE ua.user_id = l.guardian_user_id AND ua.school_id = l.school_id AND ua.is_active = 1
+                        AND guardian_role.code = 'GUARDIAN' AND (ua.active_from IS NULL OR ua.active_from <= CURDATE())
+                        AND (ua.active_to IS NULL OR ua.active_to >= CURDATE())))");
+        $unreadReplies->execute(['guardian_id' => $guardianId]);
+        $pendingMeetings = $pdo->prepare("SELECT COUNT(*)
+            FROM school_meetings m
+            JOIN schools sc ON sc.id = m.school_id AND sc.status = 'active'
+            LEFT JOIN guardian_meeting_responses r ON r.meeting_id = m.id AND r.guardian_user_id = :response_guardian_id
+            WHERE m.meeting_type = 'Parent / guardian' AND m.starts_at >= NOW() AND r.meeting_id IS NULL
+              AND EXISTS (SELECT 1 FROM guardian_student_links l WHERE l.guardian_user_id = :meeting_guardian_id
+                  AND l.school_id = m.school_id AND l.status = 'active'
+                  AND EXISTS (SELECT 1 FROM user_assignments ua JOIN roles guardian_role ON guardian_role.id = ua.role_id
+                      WHERE ua.user_id = l.guardian_user_id AND ua.school_id = l.school_id AND ua.is_active = 1
+                        AND guardian_role.code = 'GUARDIAN' AND (ua.active_from IS NULL OR ua.active_from <= CURDATE())
+                        AND (ua.active_to IS NULL OR ua.active_to >= CURDATE())))");
+        $pendingMeetings->execute(['response_guardian_id' => $guardianId, 'meeting_guardian_id' => $guardianId]);
+        $unreadNotices = $pdo->prepare("SELECT COUNT(*)
+            FROM school_notices n
+            JOIN schools sc ON sc.id = n.school_id AND sc.status = 'active'
+            WHERE n.status = 'published' AND (n.expires_on IS NULL OR n.expires_on >= CURDATE())
+              AND NOT EXISTS (SELECT 1 FROM guardian_notice_acknowledgements a
+                  WHERE a.notice_id = n.id AND a.guardian_user_id = :guardian_id)
+              AND EXISTS (SELECT 1 FROM guardian_student_links l WHERE l.guardian_user_id = :linked_guardian_id
+                  AND l.school_id = n.school_id AND l.status = 'active'
+                  AND EXISTS (SELECT 1 FROM user_assignments ua JOIN roles guardian_role ON guardian_role.id = ua.role_id
+                      WHERE ua.user_id = l.guardian_user_id AND ua.school_id = l.school_id AND ua.is_active = 1
+                        AND guardian_role.code = 'GUARDIAN' AND (ua.active_from IS NULL OR ua.active_from <= CURDATE())
+                        AND (ua.active_to IS NULL OR ua.active_to >= CURDATE())))");
+        $unreadNotices->execute(['guardian_id' => $guardianId, 'linked_guardian_id' => $guardianId]);
+        echo json_encode([
+            'success' => true,
+            'unread_reply_count' => (int) $unreadReplies->fetchColumn(),
+            'pending_meeting_count' => (int) $pendingMeetings->fetchColumn(),
+            'unread_notice_count' => (int) $unreadNotices->fetchColumn(),
+        ]);
+        exit;
+    }
+
     $studentsStmt = $pdo->prepare("SELECT s.id AS student_id, s.school_id, s.student_number, s.first_name, s.last_name, s.status AS student_status, sc.name AS school_name
         FROM guardian_student_links l
         JOIN students s ON s.id = l.student_id AND s.school_id = l.school_id
@@ -77,15 +125,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                 'excused_count' => (int) $row['excused_count'],
             ];
         }
-        $recentStmt = $pdo->prepare("SELECT student_id, school_id, attendance_date, status
-            FROM student_attendance
-            WHERE student_id IN ({$marks}) AND attendance_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)
-            ORDER BY attendance_date DESC, id DESC LIMIT 100");
-        $recentStmt->execute($studentIds);
+        $recentStmt = $pdo->prepare("SELECT a.id AS attendance_id, a.student_id, a.school_id, a.attendance_date, a.status,
+                a.class_name, a.subject, m.status AS explanation_status, m.staff_reply AS explanation_reply
+            FROM student_attendance a
+            LEFT JOIN guardian_messages m ON m.attendance_id = a.id AND m.school_id = a.school_id
+                AND m.guardian_user_id = ? AND m.message_type = 'absence_explanation'
+            WHERE a.student_id IN ({$marks}) AND a.attendance_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)
+            ORDER BY a.attendance_date DESC, a.id DESC LIMIT 100");
+        $recentStmt->execute(array_merge([$guardianId], $studentIds));
         foreach ($recentStmt->fetchAll() as $row) {
             $studentId = (int) $row['student_id'];
             if (($studentScopes[$studentId] ?? 0) !== (int) $row['school_id']) continue;
-            $attendanceRecent[$studentId][] = ['date' => $row['attendance_date'], 'status' => $row['status']];
+            $attendanceRecent[$studentId][] = [
+                'id' => (int) $row['attendance_id'],
+                'date' => $row['attendance_date'],
+                'status' => $row['status'],
+                'class_name' => $row['class_name'],
+                'subject' => $row['subject'],
+                'explanation_status' => $row['explanation_status'],
+                'explanation_reply' => $row['explanation_reply'],
+            ];
         }
         $reportsStmt = $pdo->prepare("SELECT r.student_id, r.school_id, ay.name AS academic_year, r.term,
                 r.overall_average, r.grade, r.descriptor, r.promotion_status, r.approved_at
@@ -170,7 +229,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     $notices->execute(['ack_guardian_id' => $guardianId, 'linked_guardian_id' => $guardianId]);
     $messages = $pdo->prepare("SELECT m.id, m.student_id, m.school_id, s.name AS school_name,
             st.first_name AS student_first_name, st.last_name AS student_last_name,
-            m.subject, m.body, m.staff_reply, m.status, m.created_at, m.replied_at
+            m.subject, m.body, m.staff_reply, m.status, m.message_type, m.attendance_id, m.created_at, m.replied_at,
+            m.guardian_reply_read_at
         FROM guardian_messages m
         JOIN schools s ON s.id = m.school_id AND s.status = 'active'
         JOIN students st ON st.id = m.student_id AND st.school_id = m.school_id
@@ -229,6 +289,27 @@ try {
         $ack->execute(['notice_id' => (int) $noticeId, 'guardian_id' => $guardianId]);
         ame_guardian_portal_audit($pdo, $guardianId, (int) $row['school_id'], 'guardian_notice_acknowledged', 'school_notice', (string) $noticeId);
         $message = 'Notice acknowledged.';
+    } elseif ($action === 'mark_reply_read') {
+        $messageId = filter_var($_POST['message_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if (!$messageId) throw new DomainException('Select a valid school reply.');
+        $messageCheck = $pdo->prepare("SELECT m.id, m.school_id FROM guardian_messages m
+            JOIN schools sc ON sc.id = m.school_id AND sc.status = 'active'
+            JOIN students st ON st.id = m.student_id AND st.school_id = m.school_id
+            WHERE m.id = :message_id AND m.guardian_user_id = :guardian_id
+              AND m.staff_reply IS NOT NULL
+              AND EXISTS (SELECT 1 FROM guardian_student_links l WHERE l.guardian_user_id = m.guardian_user_id
+                  AND l.student_id = m.student_id AND l.school_id = m.school_id AND l.status = 'active'
+                  AND EXISTS (SELECT 1 FROM user_assignments ua JOIN roles guardian_role ON guardian_role.id = ua.role_id
+                      WHERE ua.user_id = l.guardian_user_id AND ua.school_id = l.school_id AND ua.is_active = 1
+                        AND guardian_role.code = 'GUARDIAN' AND (ua.active_from IS NULL OR ua.active_from <= CURDATE())
+                        AND (ua.active_to IS NULL OR ua.active_to >= CURDATE()))) LIMIT 1");
+        $messageCheck->execute(['message_id' => (int) $messageId, 'guardian_id' => $guardianId]);
+        $row = $messageCheck->fetch();
+        if (!$row) throw new DomainException('School reply not found in your active guardian links.');
+        $markRead = $pdo->prepare("UPDATE guardian_messages SET guardian_reply_read_at = NOW()
+            WHERE id = :message_id AND guardian_user_id = :guardian_id AND guardian_reply_read_at IS NULL");
+        $markRead->execute(['message_id' => (int) $messageId, 'guardian_id' => $guardianId]);
+        $message = 'School reply marked as read.';
     } elseif ($action === 'meeting_response') {
         $meetingId = filter_var($_POST['meeting_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         $response = trim((string) ($_POST['response'] ?? ''));
@@ -278,6 +359,50 @@ try {
         $messageId = (int) $pdo->lastInsertId();
         ame_guardian_portal_audit($pdo, $guardianId, (int) $schoolId, 'guardian_message_sent', 'guardian_message', (string) $messageId);
         $message = 'Your message was sent to the school.';
+    } elseif ($action === 'send_attendance_explanation') {
+        $attendanceId = filter_var($_POST['attendance_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $body = trim((string) ($_POST['body'] ?? ''));
+        if (!$attendanceId || $body === '' || mb_strlen($body, 'UTF-8') > 2000) {
+            throw new DomainException('Enter an explanation of no more than 2,000 characters for a recent recorded absence.');
+        }
+        $rateLimit = $pdo->prepare('SELECT COUNT(*) FROM guardian_messages WHERE guardian_user_id = :guardian_id AND created_at >= DATE_SUB(NOW(), INTERVAL 1 HOUR)');
+        $rateLimit->execute(['guardian_id' => $guardianId]);
+        if ((int) $rateLimit->fetchColumn() >= 10) throw new DomainException('You have reached the hourly message limit. Please try again later.');
+        $attendance = $pdo->prepare("SELECT a.id, a.student_id, a.school_id, a.attendance_date
+            FROM student_attendance a
+            JOIN guardian_student_links l ON l.student_id = a.student_id AND l.school_id = a.school_id
+                AND l.guardian_user_id = :guardian_id AND l.status = 'active'
+            JOIN students s ON s.id = a.student_id AND s.school_id = a.school_id AND s.status = 'active'
+            JOIN schools sc ON sc.id = a.school_id AND sc.status = 'active'
+            WHERE a.id = :attendance_id AND a.status = 'absent'
+                AND a.attendance_date BETWEEN DATE_SUB(CURDATE(), INTERVAL 30 DAY) AND CURDATE()
+                AND EXISTS (SELECT 1 FROM user_assignments ua JOIN roles guardian_role ON guardian_role.id = ua.role_id
+                    WHERE ua.user_id = l.guardian_user_id AND ua.school_id = l.school_id AND ua.is_active = 1
+                      AND guardian_role.code = 'GUARDIAN' AND (ua.active_from IS NULL OR ua.active_from <= CURDATE())
+                      AND (ua.active_to IS NULL OR ua.active_to >= CURDATE()))
+            LIMIT 1");
+        $attendance->execute(['guardian_id' => $guardianId, 'attendance_id' => (int) $attendanceId]);
+        $record = $attendance->fetch();
+        if (!$record) throw new DomainException('That recent recorded absence is no longer available for an explanation.');
+        $existing = $pdo->prepare("SELECT id FROM guardian_messages
+            WHERE guardian_user_id = :guardian_id AND attendance_id = :attendance_id AND message_type = 'absence_explanation' LIMIT 1");
+        $existing->execute(['guardian_id' => $guardianId, 'attendance_id' => (int) $attendanceId]);
+        if ($existing->fetchColumn()) throw new DomainException('An explanation has already been sent for this attendance entry.');
+        $subject = 'Attendance entry explanation · ' . $record['attendance_date'];
+        $insert = $pdo->prepare("INSERT INTO guardian_messages
+            (guardian_user_id, student_id, school_id, attendance_id, message_type, subject, body, status)
+            VALUES (:guardian_id, :student_id, :school_id, :attendance_id, 'absence_explanation', :subject, :body, 'open')");
+        $insert->execute([
+            'guardian_id' => $guardianId,
+            'student_id' => (int) $record['student_id'],
+            'school_id' => (int) $record['school_id'],
+            'attendance_id' => (int) $attendanceId,
+            'subject' => $subject,
+            'body' => $body,
+        ]);
+        $messageId = (int) $pdo->lastInsertId();
+        ame_guardian_portal_audit($pdo, $guardianId, (int) $record['school_id'], 'guardian_attendance_explanation_sent', 'guardian_message', (string) $messageId, ['attendance_id' => (int) $attendanceId]);
+        $message = 'Your explanation was sent to the school for this attendance entry.';
     } else {
         throw new DomainException('Unknown guardian portal action.');
     }
@@ -287,6 +412,16 @@ try {
     if ($pdo->inTransaction()) $pdo->rollBack();
     http_response_code(400);
     echo json_encode(['success' => false, 'message' => $exception->getMessage()]);
+} catch (PDOException $exception) {
+    if ($pdo->inTransaction()) $pdo->rollBack();
+    if (isset($exception->errorInfo[0]) && $exception->errorInfo[0] === '23000' && $action === 'send_attendance_explanation') {
+        http_response_code(409);
+        echo json_encode(['success' => false, 'message' => 'An explanation has already been sent for this attendance entry.']);
+        exit;
+    }
+    error_log('Guardian portal database action failed: ' . $exception->getMessage());
+    http_response_code(500);
+    echo json_encode(['success' => false, 'message' => 'Your request could not be completed. Please retry or contact the school.']);
 } catch (Throwable $exception) {
     if ($pdo->inTransaction()) $pdo->rollBack();
     error_log('Guardian portal action failed: ' . $exception->getMessage());

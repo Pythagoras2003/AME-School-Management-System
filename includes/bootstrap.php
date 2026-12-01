@@ -7,6 +7,23 @@ require_once __DIR__ . '/db.php';
 header('Cache-Control: no-store, private');
 header('Pragma: no-cache');
 
+function ame_school_emblem_asset(string $schoolCode): ?string
+{
+    $schoolEmblems = [
+        'AME-HS-01' => 'assets/brand/hillside-ame-high.png',
+        'AME-HS-02' => 'assets/brand/mantambe-ame-high.png',
+        'AME-PR-02' => 'assets/brand/hillside-ame-primary.png',
+        'AME-PR-03' => 'assets/brand/hhohho-ame-primary.png',
+        'AME-PR-04' => 'assets/brand/mantambe-ame-primary.png',
+        'AME-PR-05' => 'assets/brand/mponono-ame-primary.png',
+        'AME-PR-06' => 'assets/brand/mavovokati-ame-primary.png',
+        'AME-PR-07' => 'assets/brand/latsamela-ame-primary.png',
+        'AME-PR-08' => 'assets/brand/chibidze-ame-primary.png',
+    ];
+
+    return $schoolEmblems[$schoolCode] ?? null;
+}
+
 function ame_initialize_database(): void
 {
     $config = ame_db_config();
@@ -53,8 +70,11 @@ function ame_initialize_database(): void
     ame_ensure_school_meeting_schema();
     ame_ensure_school_assets_schema();
     ame_ensure_document_metadata_schema();
+    ame_ensure_school_term_report_schema();
     ame_ensure_guardian_portal_schema();
     ame_ensure_school_operations_schema();
+    ame_ensure_guardian_attendance_followup_schema();
+    ame_ensure_phase4_workflow_schema();
 }
 
 function ame_ensure_guardian_portal_schema(): void
@@ -120,6 +140,8 @@ function ame_ensure_guardian_portal_schema(): void
         guardian_user_id BIGINT UNSIGNED NOT NULL,
         student_id BIGINT UNSIGNED NOT NULL,
         school_id BIGINT UNSIGNED NOT NULL,
+        attendance_id BIGINT UNSIGNED NULL,
+        message_type ENUM('general', 'absence_explanation') NOT NULL DEFAULT 'general',
         subject VARCHAR(160) NOT NULL,
         body TEXT NOT NULL,
         staff_reply TEXT NULL,
@@ -129,8 +151,10 @@ function ame_ensure_guardian_portal_schema(): void
         created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         PRIMARY KEY (id),
+        UNIQUE KEY uq_guardian_message_attendance (guardian_user_id, attendance_id),
         KEY idx_guardian_messages_school_status (school_id, status, created_at),
         KEY idx_guardian_messages_guardian (guardian_user_id, created_at),
+        KEY idx_guardian_messages_attendance (attendance_id, school_id),
         CONSTRAINT fk_guardian_messages_guardian FOREIGN KEY (guardian_user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
         CONSTRAINT fk_guardian_messages_student_school FOREIGN KEY (student_id, school_id) REFERENCES students (id, school_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
         CONSTRAINT fk_guardian_messages_replier FOREIGN KEY (replied_by_user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE SET NULL
@@ -228,6 +252,103 @@ function ame_ensure_document_metadata_schema(): void
     }
 }
 
+function ame_ensure_school_term_report_schema(): void
+{
+    $pdo = ame_db();
+    $pdo->exec("CREATE TABLE IF NOT EXISTS school_term_reports (
+        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+        school_id BIGINT UNSIGNED NOT NULL,
+        academic_year_id BIGINT UNSIGNED NOT NULL,
+        term TINYINT UNSIGNED NOT NULL,
+        enrolled_learners SMALLINT UNSIGNED NULL,
+        teaching_staff SMALLINT UNSIGNED NULL,
+        non_teaching_staff SMALLINT UNSIGNED NULL,
+        achievements TEXT NULL,
+        academic_update TEXT NULL,
+        spirituality_community_update TEXT NULL,
+        food_security_update TEXT NULL,
+        infrastructure_update TEXT NULL,
+        staff_developments TEXT NULL,
+        challenges TEXT NULL,
+        support_requested TEXT NULL,
+        next_term_plans TEXT NULL,
+        status ENUM('draft', 'submitted', 'changes_requested', 'approved') NOT NULL DEFAULT 'draft',
+        submitted_by_user_id BIGINT UNSIGNED NULL,
+        submitted_at DATETIME NULL,
+        review_note VARCHAR(2000) NULL,
+        reviewed_by_user_id BIGINT UNSIGNED NULL,
+        reviewed_at DATETIME NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        PRIMARY KEY (id),
+        UNIQUE KEY uq_school_term_reports_period (school_id, academic_year_id, term),
+        UNIQUE KEY uq_school_term_reports_id_school (id, school_id),
+        KEY idx_school_term_reports_status (status, academic_year_id, term),
+        CONSTRAINT fk_school_term_reports_school FOREIGN KEY (school_id) REFERENCES schools (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+        CONSTRAINT fk_school_term_reports_year_school FOREIGN KEY (academic_year_id, school_id) REFERENCES academic_years (id, school_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+        CONSTRAINT fk_school_term_reports_submitter FOREIGN KEY (submitted_by_user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE SET NULL,
+        CONSTRAINT fk_school_term_reports_reviewer FOREIGN KEY (reviewed_by_user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE SET NULL,
+        CONSTRAINT chk_school_term_reports_term CHECK (term BETWEEN 1 AND 3)
+    ) ENGINE=InnoDB");
+
+    $documentIndex = $pdo->query("SELECT 1 FROM information_schema.statistics
+        WHERE table_schema = DATABASE() AND table_name = 'documents' AND index_name = 'uq_documents_id_school' LIMIT 1")->fetchColumn();
+    if (!$documentIndex) $pdo->exec('ALTER TABLE documents ADD UNIQUE KEY uq_documents_id_school (id, school_id)');
+
+    $pdo->exec("CREATE TABLE IF NOT EXISTS school_term_report_documents (
+        report_id BIGINT UNSIGNED NOT NULL,
+        school_id BIGINT UNSIGNED NOT NULL,
+        document_id BIGINT UNSIGNED NOT NULL,
+        linked_by_user_id BIGINT UNSIGNED NULL,
+        linked_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (report_id, document_id),
+        KEY idx_school_term_report_documents_school (school_id, report_id),
+        CONSTRAINT fk_school_term_report_documents_report FOREIGN KEY (report_id, school_id) REFERENCES school_term_reports (id, school_id) ON UPDATE RESTRICT ON DELETE CASCADE,
+        CONSTRAINT fk_school_term_report_documents_document FOREIGN KEY (document_id, school_id) REFERENCES documents (id, school_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+        CONSTRAINT fk_school_term_report_documents_linker FOREIGN KEY (linked_by_user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE SET NULL
+    ) ENGINE=InnoDB");
+}
+
+function ame_ensure_guardian_attendance_followup_schema(): void
+{
+    $pdo = ame_db();
+    $attendanceIndex = $pdo->query("SELECT 1 FROM information_schema.statistics
+        WHERE table_schema = DATABASE() AND table_name = 'student_attendance' AND index_name = 'uq_student_attendance_id_school' LIMIT 1")->fetchColumn();
+    if (!$attendanceIndex) $pdo->exec('ALTER TABLE student_attendance ADD UNIQUE KEY uq_student_attendance_id_school (id, school_id)');
+
+    $columns = [
+        'attendance_id' => 'BIGINT UNSIGNED NULL AFTER school_id',
+        'message_type' => "ENUM('general', 'absence_explanation') NOT NULL DEFAULT 'general' AFTER attendance_id",
+        'guardian_reply_read_at' => 'DATETIME NULL AFTER replied_at',
+    ];
+    foreach ($columns as $name => $definition) {
+        $check = $pdo->prepare("SELECT 1 FROM information_schema.columns
+            WHERE table_schema = DATABASE() AND table_name = 'guardian_messages' AND column_name = :column_name LIMIT 1");
+        $check->execute(['column_name' => $name]);
+        if (!$check->fetchColumn()) $pdo->exec('ALTER TABLE guardian_messages ADD COLUMN ' . $name . ' ' . $definition);
+    }
+
+    $indexes = [
+        'uq_guardian_message_attendance' => 'UNIQUE KEY uq_guardian_message_attendance (guardian_user_id, attendance_id)',
+        'idx_guardian_messages_guardian_reply_read' => 'KEY idx_guardian_messages_guardian_reply_read (guardian_user_id, guardian_reply_read_at)',
+        'idx_guardian_messages_attendance' => 'KEY idx_guardian_messages_attendance (attendance_id, school_id)',
+    ];
+    foreach ($indexes as $name => $definition) {
+        $check = $pdo->prepare("SELECT 1 FROM information_schema.statistics
+            WHERE table_schema = DATABASE() AND table_name = 'guardian_messages' AND index_name = :index_name LIMIT 1");
+        $check->execute(['index_name' => $name]);
+        if (!$check->fetchColumn()) $pdo->exec('ALTER TABLE guardian_messages ADD ' . $definition);
+    }
+
+    $foreignKey = $pdo->query("SELECT 1 FROM information_schema.table_constraints
+        WHERE constraint_schema = DATABASE() AND table_name = 'guardian_messages'
+          AND constraint_name = 'fk_guardian_messages_attendance_school' AND constraint_type = 'FOREIGN KEY' LIMIT 1")->fetchColumn();
+    if (!$foreignKey) {
+        $pdo->exec('ALTER TABLE guardian_messages ADD CONSTRAINT fk_guardian_messages_attendance_school
+            FOREIGN KEY (attendance_id, school_id) REFERENCES student_attendance (id, school_id) ON UPDATE RESTRICT ON DELETE RESTRICT');
+    }
+}
+
 function ame_ensure_school_directory_schema(): void
 {
     $pdo = ame_db();
@@ -256,11 +377,13 @@ function ame_ensure_school_directory_schema(): void
         ['code' => 'AME-HS-01', 'phone' => '2505 5567', 'fax_cell_phone' => '7812 9712, 7607 2849', 'head_teacher_name' => 'Mr Lunch Simelane', 'deputy_head_name' => 'Ndlangamandla / Mwelase'],
         ['code' => 'AME-PR-07', 'fax_cell_phone' => '7658 7294', 'head_teacher_name' => 'Rev Africa Makhanya'],
         ['code' => 'AME-HS-02', 'fax_cell_phone' => '7604 4126', 'head_teacher_name' => 'Mr Gift Mndzebele'],
-        ['code' => 'AME-PR-04', 'fax_cell_phone' => '7673 3807', 'deputy_head_name' => 'Rev Peggy Nxumalo'],
+        ['code' => 'AME-PR-04', 'postal_address' => 'P.O. Box 1, Hluthi', 'email' => 'mantambeprimary@gmail.com', 'fax_cell_phone' => '7673 3807', 'deputy_head_name' => 'Rev Peggy Nxumalo'],
         ['code' => 'AME-PR-06', 'fax_cell_phone' => '7663 9880', 'head_teacher_name' => 'Nduduzo Nsibandze'],
         ['code' => 'AME-PR-05', 'fax_cell_phone' => '7605 6542', 'head_teacher_name' => 'Mrs Felicity Mamba'],
     ];
     $update = $pdo->prepare('UPDATE schools SET
+        postal_address = COALESCE(NULLIF(postal_address, \'\'), :postal_address),
+        email = COALESCE(NULLIF(email, \'\'), :email),
         phone = COALESCE(NULLIF(:phone, \'\'), NULLIF(phone, \'\')),
         fax_cell_phone = COALESCE(NULLIF(fax_cell_phone, \'\'), :fax_cell_phone),
         head_teacher_name = COALESCE(NULLIF(head_teacher_name, \'\'), :head_teacher_name),
@@ -273,6 +396,8 @@ function ame_ensure_school_directory_schema(): void
     foreach ($schoolContacts as $contact) {
         $update->execute([
             'code' => $contact['code'],
+            'postal_address' => $contact['postal_address'] ?? null,
+            'email' => $contact['email'] ?? null,
             'phone' => $contact['phone'] ?? null,
             'fax_cell_phone' => $contact['fax_cell_phone'] ?? null,
             'head_teacher_name' => $contact['head_teacher_name'] ?? null,
@@ -1132,6 +1257,129 @@ function ame_ensure_financial_transaction_description_schema(): void
 
     $pdo->exec("UPDATE financial_transactions SET description = 'Description not recorded' WHERE description IS NULL OR TRIM(description) = ''");
     $pdo->exec('ALTER TABLE financial_transactions MODIFY description VARCHAR(500) NOT NULL');
+}
+
+function ame_ensure_phase4_workflow_schema(): void
+{
+    $pdo = ame_db();
+    $pdo->exec("CREATE TABLE IF NOT EXISTS school_charge_schedules (
+        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+        school_id BIGINT UNSIGNED NOT NULL,
+        academic_year_id BIGINT UNSIGNED NOT NULL,
+        charge_type ENUM('approved_non_tuition', 'construction_contribution') NOT NULL,
+        name VARCHAR(160) NOT NULL,
+        amount DECIMAL(14, 2) NOT NULL,
+        approval_reference VARCHAR(160) NOT NULL,
+        status ENUM('draft', 'approved', 'closed') NOT NULL DEFAULT 'draft',
+        created_by_user_id BIGINT UNSIGNED NOT NULL,
+        approved_by_user_id BIGINT UNSIGNED NULL,
+        approved_at DATETIME NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        PRIMARY KEY (id),
+        UNIQUE KEY uq_school_charge_schedules_id_school (id, school_id),
+        UNIQUE KEY uq_school_charge_schedules_name (school_id, academic_year_id, charge_type, name),
+        KEY idx_school_charge_schedules_year_status (school_id, academic_year_id, status),
+        CONSTRAINT fk_school_charge_schedules_school FOREIGN KEY (school_id) REFERENCES schools (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+        CONSTRAINT fk_school_charge_schedules_year FOREIGN KEY (academic_year_id, school_id) REFERENCES academic_years (id, school_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+        CONSTRAINT fk_school_charge_schedules_creator FOREIGN KEY (created_by_user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+        CONSTRAINT fk_school_charge_schedules_approver FOREIGN KEY (approved_by_user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+        CONSTRAINT chk_school_charge_schedules_amount CHECK (amount > 0)
+    ) ENGINE=InnoDB");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS learner_charges (
+        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+        school_id BIGINT UNSIGNED NOT NULL,
+        schedule_id BIGINT UNSIGNED NOT NULL,
+        student_id BIGINT UNSIGNED NOT NULL,
+        amount_due DECIMAL(14, 2) NOT NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (id),
+        UNIQUE KEY uq_learner_charges_schedule_student (schedule_id, student_id),
+        UNIQUE KEY uq_learner_charges_id_school (id, school_id),
+        KEY idx_learner_charges_student (school_id, student_id),
+        CONSTRAINT fk_learner_charges_schedule FOREIGN KEY (schedule_id, school_id) REFERENCES school_charge_schedules (id, school_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+        CONSTRAINT fk_learner_charges_student FOREIGN KEY (student_id, school_id) REFERENCES students (id, school_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+        CONSTRAINT chk_learner_charges_amount CHECK (amount_due > 0)
+    ) ENGINE=InnoDB");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS learner_charge_payments (
+        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+        school_id BIGINT UNSIGNED NOT NULL,
+        learner_charge_id BIGINT UNSIGNED NOT NULL,
+        financial_transaction_id BIGINT UNSIGNED NOT NULL,
+        amount DECIMAL(14, 2) NOT NULL,
+        payment_channel VARCHAR(80) NOT NULL,
+        recorded_by_user_id BIGINT UNSIGNED NOT NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (id),
+        UNIQUE KEY uq_learner_charge_payments_transaction (financial_transaction_id),
+        KEY idx_learner_charge_payments_charge (learner_charge_id, school_id, created_at),
+        CONSTRAINT fk_learner_charge_payments_charge FOREIGN KEY (learner_charge_id, school_id) REFERENCES learner_charges (id, school_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+        CONSTRAINT fk_learner_charge_payments_transaction FOREIGN KEY (financial_transaction_id) REFERENCES financial_transactions (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+        CONSTRAINT fk_learner_charge_payments_recorder FOREIGN KEY (recorded_by_user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+        CONSTRAINT chk_learner_charge_payments_amount CHECK (amount > 0)
+    ) ENGINE=InnoDB");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS school_issues (
+        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+        school_id BIGINT UNSIGNED NOT NULL,
+        category ENUM('water', 'sanitation', 'infrastructure', 'teaching_resources', 'safety', 'utilities', 'other') NOT NULL,
+        title VARCHAR(160) NOT NULL,
+        description VARCHAR(2000) NOT NULL,
+        priority ENUM('low', 'normal', 'high', 'urgent') NOT NULL DEFAULT 'normal',
+        next_action VARCHAR(1000) NULL,
+        owner_staff_member_id BIGINT UNSIGNED NULL,
+        due_date DATE NULL,
+        status ENUM('open', 'in_progress', 'resolved', 'closed') NOT NULL DEFAULT 'open',
+        reported_by_user_id BIGINT UNSIGNED NOT NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        PRIMARY KEY (id),
+        UNIQUE KEY uq_school_issues_id_school (id, school_id),
+        KEY idx_school_issues_status_due (school_id, status, due_date),
+        KEY idx_school_issues_owner (owner_staff_member_id, school_id, status),
+        CONSTRAINT fk_school_issues_school FOREIGN KEY (school_id) REFERENCES schools (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+        CONSTRAINT fk_school_issues_owner FOREIGN KEY (owner_staff_member_id, school_id) REFERENCES staff_members (id, school_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+        CONSTRAINT fk_school_issues_reporter FOREIGN KEY (reported_by_user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE RESTRICT
+    ) ENGINE=InnoDB");
+    $priorityColumn = $pdo->query("SELECT 1 FROM information_schema.columns
+        WHERE table_schema = DATABASE() AND table_name = 'school_issues' AND column_name = 'priority' LIMIT 1")->fetchColumn();
+    if (!$priorityColumn) {
+        $pdo->exec("ALTER TABLE school_issues
+            ADD COLUMN priority ENUM('low', 'normal', 'high', 'urgent') NOT NULL DEFAULT 'normal' AFTER description");
+    }
+    $pdo->exec("CREATE TABLE IF NOT EXISTS offline_attendance_sync_requests (
+        request_id CHAR(36) NOT NULL,
+        school_id BIGINT UNSIGNED NOT NULL,
+        user_id BIGINT UNSIGNED NOT NULL,
+        payload_hash CHAR(64) NOT NULL,
+        response_json JSON NOT NULL,
+        expires_at DATETIME NOT NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (request_id),
+        KEY idx_offline_attendance_expiry (expires_at),
+        KEY idx_offline_attendance_user (user_id, school_id, created_at),
+        CONSTRAINT fk_offline_attendance_school FOREIGN KEY (school_id) REFERENCES schools (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+        CONSTRAINT fk_offline_attendance_user FOREIGN KEY (user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE RESTRICT
+    ) ENGINE=InnoDB");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS managed_attendance_devices (
+        device_id CHAR(36) NOT NULL,
+        school_id BIGINT UNSIGNED NOT NULL,
+        user_id BIGINT UNSIGNED NOT NULL,
+        device_label VARCHAR(120) NOT NULL,
+        device_token_hash CHAR(64) NOT NULL,
+        status ENUM('pending', 'approved', 'revoked') NOT NULL DEFAULT 'pending',
+        requested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        approved_by_user_id BIGINT UNSIGNED NULL,
+        approved_at DATETIME NULL,
+        last_seen_at DATETIME NULL,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        PRIMARY KEY (device_id),
+        UNIQUE KEY uq_managed_attendance_device_token (device_token_hash),
+        KEY idx_managed_attendance_devices_school_status (school_id, status, requested_at),
+        KEY idx_managed_attendance_devices_user (user_id, school_id, status),
+        CONSTRAINT fk_managed_attendance_devices_school FOREIGN KEY (school_id) REFERENCES schools (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+        CONSTRAINT fk_managed_attendance_devices_user FOREIGN KEY (user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+        CONSTRAINT fk_managed_attendance_devices_approver FOREIGN KEY (approved_by_user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE RESTRICT
+    ) ENGINE=InnoDB");
 }
 
 function ame_ensure_reporting_schema(): void
