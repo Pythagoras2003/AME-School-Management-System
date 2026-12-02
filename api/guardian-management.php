@@ -4,19 +4,27 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../includes/bootstrap.php';
 require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/guardian-message-access.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, private');
 header('Pragma: no-cache');
 
 $actor = ame_require_api_user();
-if (!$actor['is_admin'] && $actor['role_code'] !== 'PRINCIPAL') {
+if (!$actor['is_admin'] && !in_array($actor['role_code'], ['PRINCIPAL', 'TEACHER'], true)) {
     http_response_code(403);
-    echo json_encode(['success' => false, 'message' => 'Only administrators and principals can manage guardian access.']);
+    echo json_encode(['success' => false, 'message' => 'This position cannot access guardian messages.']);
     exit;
 }
 
 $pdo = ame_db();
+$isTeacher = $actor['role_code'] === 'TEACHER';
+$teacherStaffId = $isTeacher ? ame_guardian_message_teacher_staff_id($pdo, $actor) : null;
+if ($isTeacher && $teacherStaffId === null) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'message' => 'No active teacher record is linked to this account.']);
+    exit;
+}
 
 function ame_guardian_manager_school_id(array $actor, PDO $pdo, $requestedSchoolId): ?int
 {
@@ -54,11 +62,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             echo json_encode(['success' => false, 'message' => 'School not found in your authorized scope.']);
             exit;
         }
-        $countSql = "SELECT COUNT(*) FROM guardian_messages WHERE status = 'open'";
+        $countSql = "SELECT COUNT(*) FROM guardian_messages m WHERE m.status = 'open'";
         $countParams = [];
         if ($countSchoolId !== null) {
-            $countSql .= ' AND school_id = :school_id';
+            $countSql .= ' AND m.school_id = :school_id';
             $countParams['school_id'] = $countSchoolId;
+        }
+        if ($isTeacher) {
+            $countSql .= ame_guardian_message_teacher_scope_sql();
+            $countParams['teacher_staff_id'] = $teacherStaffId;
         }
         $countStmt = $pdo->prepare($countSql);
         $countStmt->execute($countParams);
@@ -80,20 +92,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         exit;
     }
 
-    $students = $pdo->prepare("SELECT id, student_number, first_name, last_name
-        FROM students WHERE school_id = :school_id AND status = 'active'
-        ORDER BY last_name, first_name, student_number");
-    $students->execute(['school_id' => $schoolId]);
-    $links = $pdo->prepare('SELECT l.id, l.status, l.linked_at, l.revoked_at,
-            u.id AS guardian_user_id, u.first_name AS guardian_first_name, u.last_name AS guardian_last_name, u.email AS guardian_email,
-            s.id AS student_id, s.student_number, s.first_name AS student_first_name, s.last_name AS student_last_name
-        FROM guardian_student_links l
-        JOIN users u ON u.id = l.guardian_user_id
-        JOIN students s ON s.id = l.student_id AND s.school_id = l.school_id
-        WHERE l.school_id = :school_id
-        ORDER BY u.last_name, u.first_name, s.last_name, s.first_name');
-    $links->execute(['school_id' => $schoolId]);
-    $notices = $pdo->prepare('SELECT n.id, n.title, n.body, n.expires_on, n.status, n.created_at,
+    if ($isTeacher) {
+        $studentRows = $linkRows = $noticeRows = $meetingResponseRows = [];
+    } else {
+        $students = $pdo->prepare("SELECT id, student_number, first_name, last_name
+            FROM students WHERE school_id = :school_id AND status = 'active'
+            ORDER BY last_name, first_name, student_number");
+        $students->execute(['school_id' => $schoolId]);
+        $studentRows = $students->fetchAll();
+        $links = $pdo->prepare('SELECT l.id, l.status, l.linked_at, l.revoked_at,
+                u.id AS guardian_user_id, u.first_name AS guardian_first_name, u.last_name AS guardian_last_name, u.email AS guardian_email,
+                s.id AS student_id, s.student_number, s.first_name AS student_first_name, s.last_name AS student_last_name
+            FROM guardian_student_links l
+            JOIN users u ON u.id = l.guardian_user_id
+            JOIN students s ON s.id = l.student_id AND s.school_id = l.school_id
+            WHERE l.school_id = :school_id
+            ORDER BY u.last_name, u.first_name, s.last_name, s.first_name');
+        $links->execute(['school_id' => $schoolId]);
+        $linkRows = $links->fetchAll();
+        $notices = $pdo->prepare('SELECT n.id, n.title, n.body, n.expires_on, n.status, n.created_at,
             (SELECT COUNT(DISTINCT a.guardian_user_id) FROM guardian_notice_acknowledgements a
                 JOIN guardian_student_links l ON l.guardian_user_id = a.guardian_user_id AND l.school_id = n.school_id AND l.status = \'active\'
                 JOIN users u ON u.id = l.guardian_user_id AND u.status = \'active\'
@@ -110,16 +127,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                     AND (ua.active_to IS NULL OR ua.active_to >= CURDATE())) AS recipient_count
         FROM school_notices n WHERE n.school_id = :school_id
         ORDER BY n.created_at DESC, n.id DESC LIMIT 50');
-    $notices->execute(['school_id' => $schoolId]);
-    $meetingResponses = $pdo->prepare("SELECT m.title, m.starts_at, g.first_name AS guardian_first_name,
-            g.last_name AS guardian_last_name, g.email AS guardian_email, r.response, r.updated_at
-        FROM guardian_meeting_responses r
-        JOIN school_meetings m ON m.id = r.meeting_id
-        JOIN users g ON g.id = r.guardian_user_id
-        WHERE m.school_id = :school_id AND m.meeting_type = 'Parent / guardian' AND m.starts_at >= NOW()
-        ORDER BY m.starts_at, g.last_name, g.first_name");
-    $meetingResponses->execute(['school_id' => $schoolId]);
-    $messages = $pdo->prepare('SELECT m.id, m.subject, m.body, m.staff_reply, m.status, m.message_type, m.created_at, m.replied_at,
+        $notices->execute(['school_id' => $schoolId]);
+        $noticeRows = $notices->fetchAll();
+        $meetingResponses = $pdo->prepare("SELECT m.title, m.starts_at, g.first_name AS guardian_first_name,
+                g.last_name AS guardian_last_name, g.email AS guardian_email, r.response, r.updated_at
+            FROM guardian_meeting_responses r
+            JOIN school_meetings m ON m.id = r.meeting_id
+            JOIN users g ON g.id = r.guardian_user_id
+            WHERE m.school_id = :school_id AND m.meeting_type = 'Parent / guardian' AND m.starts_at >= NOW()
+            ORDER BY m.starts_at, g.last_name, g.first_name");
+        $meetingResponses->execute(['school_id' => $schoolId]);
+        $meetingResponseRows = $meetingResponses->fetchAll();
+    }
+
+    $messageSql = 'SELECT m.id, m.subject, m.body, m.staff_reply, m.status, m.message_type, m.created_at, m.replied_at,
             g.first_name AS guardian_first_name, g.last_name AS guardian_last_name, g.email AS guardian_email,
             s.id AS student_id, s.student_number, s.first_name AS student_first_name, s.last_name AS student_last_name,
             a.attendance_date, a.class_name AS attendance_class, a.subject AS attendance_subject, a.status AS attendance_status
@@ -127,20 +148,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         JOIN users g ON g.id = m.guardian_user_id
         JOIN students s ON s.id = m.student_id AND s.school_id = m.school_id
         LEFT JOIN student_attendance a ON a.id = m.attendance_id AND a.school_id = m.school_id
-        WHERE m.school_id = :school_id
-        ORDER BY CASE WHEN m.status = \'open\' THEN 0 ELSE 1 END, m.created_at DESC
-        LIMIT 100');
-    $messages->execute(['school_id' => $schoolId]);
-    $messageCount = $pdo->prepare("SELECT COUNT(*) FROM guardian_messages WHERE school_id = :school_id AND status = 'open'");
-    $messageCount->execute(['school_id' => $schoolId]);
+        WHERE m.school_id = :school_id';
+    $messageParams = ['school_id' => $schoolId];
+    if ($isTeacher) {
+        $messageSql .= ame_guardian_message_teacher_scope_sql();
+        $messageParams['teacher_staff_id'] = $teacherStaffId;
+    }
+    $messageSql .= ' ORDER BY CASE WHEN m.status = \'open\' THEN 0 ELSE 1 END, m.created_at DESC LIMIT 100';
+    $messages = $pdo->prepare($messageSql);
+    $messages->execute($messageParams);
+    $messageCountSql = "SELECT COUNT(*) FROM guardian_messages m WHERE m.school_id = :school_id AND m.status = 'open'";
+    $messageCountParams = ['school_id' => $schoolId];
+    if ($isTeacher) {
+        $messageCountSql .= ame_guardian_message_teacher_scope_sql();
+        $messageCountParams['teacher_staff_id'] = $teacherStaffId;
+    }
+    $messageCount = $pdo->prepare($messageCountSql);
+    $messageCount->execute($messageCountParams);
     echo json_encode([
         'success' => true,
         'schools' => $schools,
         'school_id' => $schoolId,
-        'students' => $students->fetchAll(),
-        'links' => $links->fetchAll(),
-        'notices' => $notices->fetchAll(),
-        'meeting_responses' => $meetingResponses->fetchAll(),
+        'students' => $studentRows,
+        'links' => $linkRows,
+        'notices' => $noticeRows,
+        'meeting_responses' => $meetingResponseRows,
         'messages' => $messages->fetchAll(),
         'message_count' => (int) $messageCount->fetchColumn(),
     ]);
@@ -159,6 +191,11 @@ if (!ame_verify_csrf($_SERVER['HTTP_X_CSRF_TOKEN'] ?? ($_POST['csrf_token'] ?? n
 }
 
 $action = trim((string) ($_POST['action'] ?? ''));
+if ($isTeacher && $action !== 'reply_message') {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'message' => 'Teachers may only reply to guardian messages for their current learners.']);
+    exit;
+}
 if ($action === 'reply_message' && $actor['is_admin']) {
     http_response_code(403);
     echo json_encode(['success' => false, 'message' => 'System Administrators may view guardian messages but only principals can reply.']);
@@ -341,13 +378,20 @@ if ($action === 'reply_message') {
     }
     try {
         $pdo->beginTransaction();
-        $messageCheck = $pdo->prepare("SELECT id FROM guardian_messages WHERE id = :id AND school_id = :school_id AND status <> 'closed' LIMIT 1");
-        $messageCheck->execute(['id' => (int) $messageId, 'school_id' => $schoolId]);
+        $teacherScope = $isTeacher ? ame_guardian_message_teacher_scope_sql() : '';
+        $messageCheck = $pdo->prepare("SELECT m.id FROM guardian_messages m
+            WHERE m.id = :id AND m.school_id = :school_id AND m.status <> 'closed'{$teacherScope}
+            LIMIT 1 FOR UPDATE");
+        $checkParams = ['id' => (int) $messageId, 'school_id' => $schoolId];
+        if ($isTeacher) $checkParams['teacher_staff_id'] = $teacherStaffId;
+        $messageCheck->execute($checkParams);
         if (!$messageCheck->fetchColumn()) throw new DomainException('Open message not found in the selected school.');
-        $update = $pdo->prepare("UPDATE guardian_messages SET staff_reply = :reply, replied_by_user_id = :actor_id, replied_at = NOW(),
+        $update = $pdo->prepare("UPDATE guardian_messages m SET staff_reply = :reply, replied_by_user_id = :actor_id, replied_at = NOW(),
             guardian_reply_read_at = NULL, status = 'replied'
-            WHERE id = :id AND school_id = :school_id AND status <> 'closed'");
-        $update->execute(['reply' => $reply, 'actor_id' => (int) $actor['id'], 'id' => (int) $messageId, 'school_id' => $schoolId]);
+            WHERE m.id = :id AND m.school_id = :school_id AND m.status <> 'closed'{$teacherScope}");
+        $updateParams = ['reply' => $reply, 'actor_id' => (int) $actor['id'], 'id' => (int) $messageId, 'school_id' => $schoolId];
+        if ($isTeacher) $updateParams['teacher_staff_id'] = $teacherStaffId;
+        $update->execute($updateParams);
         ame_guardian_manager_audit($pdo, $actor, $schoolId, 'guardian_message_replied', 'guardian_message', (string) $messageId);
         $pdo->commit();
     } catch (DomainException $exception) {

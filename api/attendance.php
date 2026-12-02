@@ -537,7 +537,16 @@ if ($action === 'save_attendance') {
                 'note' => $note === '' ? null : $note,
                 'user_id' => (int) $user['id'],
             ];
-            $existingCheck->execute($attendanceData);
+            $existingCheck->execute([
+                'school_id' => $attendanceData['school_id'],
+                'staff_id' => $attendanceData['staff_id'],
+                'year_id' => $attendanceData['year_id'],
+                'term' => $attendanceData['term'],
+                'class_name' => $attendanceData['class_name'],
+                'subject' => $attendanceData['subject'],
+                'student_id' => $attendanceData['student_id'],
+                'attendance_date' => $attendanceData['attendance_date'],
+            ]);
             $existingAttendance = $existingCheck->fetch();
             if ($baseVersionProvided) {
                 $hasSnapshot = $baseUpdatedAt !== null;

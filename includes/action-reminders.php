@@ -8,7 +8,7 @@ function ame_action_reminder_sections_for_role(string $roleCode): ?array
         'SYSTEM_ADMIN' => ['issues', 'support', 'term_reports', 'guardian_messages'],
         'PRINCIPAL' => ['issues', 'support', 'term_reports', 'guardian_messages', 'meetings'],
         'SECRETARY' => ['issues', 'support', 'meetings'],
-        'TEACHER' => ['issues', 'support', 'meetings'],
+        'TEACHER' => ['issues', 'support', 'guardian_messages', 'meetings'],
         'BURSAR' => ['issues'],
     ];
 

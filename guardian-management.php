@@ -6,7 +6,8 @@ require_once __DIR__ . '/includes/bootstrap.php';
 require_once __DIR__ . '/includes/auth.php';
 
 $actor = ame_require_user();
-if (!$actor['is_admin'] && $actor['role_code'] !== 'PRINCIPAL') {
+$isTeacher = $actor['role_code'] === 'TEACHER';
+if (!$actor['is_admin'] && !in_array($actor['role_code'], ['PRINCIPAL', 'TEACHER'], true)) {
     header('Location: ' . ame_app_url('index.php'));
     exit;
 }
@@ -27,7 +28,7 @@ $schoolLogoPath = ame_app_url('assets/brand/ame-schools-board.png');
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex,nofollow">
-    <title>Guardian access | AME-SMS</title>
+    <title><?php echo $isTeacher ? 'Parent messages' : 'Guardian access'; ?> | AME-SMS</title>
     <link rel="stylesheet" href="<?php echo htmlspecialchars(ame_app_url('assets/offline.css'), ENT_QUOTES, 'UTF-8'); ?>">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
@@ -323,6 +324,16 @@ $schoolLogoPath = ame_app_url('assets/brand/ame-schools-board.png');
         </span>
     </a>
     <nav aria-label="Main navigation">
+        <?php if ($isTeacher): ?>
+        <div class="management-nav-group">
+            <h2>Teaching</h2>
+            <a href="<?php echo htmlspecialchars($staffHomeUrl . '?tab=dashboard', ENT_QUOTES, 'UTF-8'); ?>"><i class="fa-solid fa-grid-2 text-amber-300" aria-hidden="true"></i><span>Teacher overview</span></a>
+        </div>
+        <div class="management-nav-group">
+            <h2>Communication</h2>
+            <a href="#guardian-messages-section" aria-current="page"><i class="fa-solid fa-message text-cyan-300" aria-hidden="true"></i><span>Parent messages</span></a>
+        </div>
+        <?php else: ?>
         <div class="management-nav-group">
             <h2>Overview</h2>
             <a href="<?php echo htmlspecialchars($staffHomeUrl . '?tab=dashboard', ENT_QUOTES, 'UTF-8'); ?>"><i class="fa-solid fa-grid-2 text-amber-300" aria-hidden="true"></i><span>School overview</span></a>
@@ -351,6 +362,7 @@ $schoolLogoPath = ame_app_url('assets/brand/ame-schools-board.png');
             <a href="<?php echo htmlspecialchars($staffHomeUrl . '?tab=audit', ENT_QUOTES, 'UTF-8'); ?>"><i class="fa-solid fa-shield-halved text-rose-400" aria-hidden="true"></i><span>Audit &amp; Activity Logs</span></a>
             <a href="<?php echo htmlspecialchars($staffHomeUrl . '?tab=users', ENT_QUOTES, 'UTF-8'); ?>"><i class="fa-solid fa-users-gear text-sky-300" aria-hidden="true"></i><span>Manage users</span></a>
         </div>
+        <?php endif; ?>
     </nav>
     <div class="management-sidebar-user">
         <strong><?php echo htmlspecialchars($staffDisplayName, ENT_QUOTES, 'UTF-8'); ?></strong>
@@ -365,7 +377,7 @@ $schoolLogoPath = ame_app_url('assets/brand/ame-schools-board.png');
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
                 </button>
                 <div class="management-breadcrumb">
-                    <span>AME-SMS</span><i class="fa-solid fa-chevron-right" aria-hidden="true"></i><strong>Guardian access</strong>
+                    <span>AME-SMS</span><i class="fa-solid fa-chevron-right" aria-hidden="true"></i><strong><?php echo $isTeacher ? 'Parent &amp; guardian messages' : 'Guardian access'; ?></strong>
                 </div>
             </div>
             <div class="management-header-account">
@@ -379,11 +391,13 @@ $schoolLogoPath = ame_app_url('assets/brand/ame-schools-board.png');
         <div class="management-scope-bar">
             <div class="management-scope-info">
                 <span class="management-scope-badge"><i class="fa-solid fa-lock" aria-hidden="true"></i>
-                    <?php echo $actor['is_admin'] ? 'Global Cross-School Scope' : 'Institution Scope Lock: ' . htmlspecialchars((string) $actor['school_name'], ENT_QUOTES, 'UTF-8'); ?>
+                    <?php echo $isTeacher
+                        ? 'Current learner scope'
+                        : ($actor['is_admin'] ? 'Global Cross-School Scope' : 'Institution Scope Lock: ' . htmlspecialchars((string) $actor['school_name'], ENT_QUOTES, 'UTF-8')); ?>
                 </span>
-                <span><?php echo $actor['is_admin']
-                    ? 'Select a school to manage its guardian access.'
-                    : 'Guardian records are restricted to this institution.'; ?></span>
+                <span><?php echo $isTeacher
+                    ? 'Only conversations for learners on your active class roster are available.'
+                    : ($actor['is_admin'] ? 'Select a school to manage its guardian access.' : 'Guardian records are restricted to this institution.'); ?></span>
             </div>
             <div class="management-scope-meta">
                 <span><i class="fa-regular fa-calendar" aria-hidden="true"></i> <time datetime="<?php echo htmlspecialchars($currentDate->format('Y-m-d'), ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($currentDate->format('D, j M Y'), ENT_QUOTES, 'UTF-8'); ?></time></span>
@@ -396,9 +410,11 @@ $schoolLogoPath = ame_app_url('assets/brand/ame-schools-board.png');
 <main class="page management-page">
     <section class="management-page-heading">
         <div class="management-page-heading-copy">
-            <p class="eyebrow">Family access</p>
-            <h1>Guardian management</h1>
-            <p>Manage verified learner links, school notices, meeting responses and messages.</p>
+            <p class="eyebrow"><?php echo $isTeacher ? 'Communication' : 'Family access'; ?></p>
+            <h1><?php echo $isTeacher ? 'Parent &amp; guardian messages' : 'Guardian management'; ?></h1>
+            <p><?php echo $isTeacher
+                ? 'Reply to families of learners on your active class roster.'
+                : 'Manage verified learner links, school notices, meeting responses and messages.'; ?></p>
         </div>
         <span class="management-hero-badge"><span aria-hidden="true">✓</span> Privacy-controlled access</span>
     </section>
@@ -418,6 +434,7 @@ $schoolLogoPath = ame_app_url('assets/brand/ame-schools-board.png');
     </div>
     <div id="management-content" hidden>
         <nav class="management-section-nav" role="tablist" aria-label="Guardian management sections">
+            <?php if (!$isTeacher): ?>
             <a id="guardian-tab-access" href="#guardian-link-section" role="tab" aria-controls="guardian-panel-access" aria-selected="true" tabindex="0" data-management-tab="access">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20v-1.5a6.5 6.5 0 0 1 13 0V20M16 5.2a3.5 3.5 0 0 1 0 6.6M18 14a5.5 5.5 0 0 1 3.5 5.2V20"/></svg>
                 <span>Guardian access</span>
@@ -430,13 +447,14 @@ $schoolLogoPath = ame_app_url('assets/brand/ame-schools-board.png');
                 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18M8 14h3M8 17h6"/></svg>
                 <span>Meetings</span>
             </a>
+            <?php endif; ?>
             <a id="guardian-tab-messages" href="#guardian-messages-section" role="tab" aria-controls="guardian-panel-messages" aria-selected="false" tabindex="-1" data-management-tab="messages">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8A8.5 8.5 0 0 1 8.7 3.9a8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8z"/></svg>
                 <span>Messages</span>
                 <span id="guardian-nav-message-count" class="management-nav-count" hidden aria-live="polite" aria-atomic="true"></span>
             </a>
         </nav>
-        <div id="guardian-panel-access" class="management-view" role="tabpanel" aria-labelledby="guardian-tab-access">
+        <div id="guardian-panel-access" class="management-view" role="tabpanel" aria-labelledby="guardian-tab-access" <?php echo $isTeacher ? 'hidden' : ''; ?>>
             <div class="management-grid">
                 <section id="guardian-link-section" class="panel management-panel">
                     <div class="management-section-heading">
@@ -495,10 +513,12 @@ $schoolLogoPath = ame_app_url('assets/brand/ame-schools-board.png');
         <div id="guardian-panel-messages" class="management-view" role="tabpanel" aria-labelledby="guardian-tab-messages" hidden>
             <section id="guardian-messages-section" class="panel management-panel management-section">
                 <div class="management-section-heading">
-                    <h2>Guardian messages</h2>
-                    <p><?php echo $actor['is_admin']
-                        ? 'System Administrators can review guardian conversations but cannot reply. Principals respond on behalf of the school.'
-                        : 'Choose a conversation to read the guardian’s message and reply on behalf of the school.'; ?></p>
+                    <h2><?php echo $isTeacher ? 'Messages from parents &amp; guardians' : 'Guardian messages'; ?></h2>
+                    <p><?php echo $isTeacher
+                        ? 'Choose a conversation to reply to a family of a learner on your active class roster.'
+                        : ($actor['is_admin']
+                            ? 'System Administrators can review guardian conversations but cannot reply. Principals respond on behalf of the school.'
+                            : 'Choose a conversation to read the guardian’s message and reply on behalf of the school.'); ?></p>
                     <span id="messages-pending-count" class="message-pending-count" aria-live="polite">Checking messages…</span>
                 </div>
                 <div id="messages-list" class="message-inbox">
@@ -530,6 +550,7 @@ function toggleManagementSidebar() {
     const apiUrl = <?php echo json_encode(ame_app_url('api/guardian-management.php'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
     const csrfToken = <?php echo json_encode(ame_csrf_token(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
     const isAdmin = <?php echo $actor['is_admin'] ? 'true' : 'false'; ?>;
+    const isTeacher = <?php echo $isTeacher ? 'true' : 'false'; ?>;
     const canReply = <?php echo $actor['is_admin'] ? 'false' : 'true'; ?>;
     const fixedSchoolId = <?php echo $actor['is_admin'] ? 'null' : (int) $actor['school_id']; ?>;
     const schoolSelect = document.getElementById('school-select');
@@ -574,7 +595,8 @@ function toggleManagementSidebar() {
     }
 
     function activateManagementTabFromHash(updateHistory = false) {
-        const tabName = managementTabByHash[window.location.hash.slice(1)] || 'access';
+        const requestedTab = managementTabByHash[window.location.hash.slice(1)];
+        const tabName = isTeacher ? 'messages' : (requestedTab || 'access');
         activateManagementTab(tabName, updateHistory);
     }
 

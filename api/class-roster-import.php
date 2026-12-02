@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../includes/bootstrap.php';
 require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/class-roster-import.php';
 
 header('Content-Type: application/json; charset=utf-8');
 $user = ame_require_api_user();
@@ -44,9 +45,17 @@ $term = filter_var($_POST['term'] ?? null, FILTER_VALIDATE_INT, ['options' => ['
 $className = trim((string) ($_POST['class_name'] ?? ''));
 $rows = json_decode((string) ($_POST['roster_json'] ?? ''), true);
 
-if (!$year || !$term || $className === '' || strlen($className) > 80 || !is_array($rows) || count($rows) < 1 || count($rows) > 1000) {
+if (!$year || !$term || !is_array($rows) || count($rows) < 1 || count($rows) > 1000) {
     http_response_code(400);
-    echo json_encode(['success' => false, 'message' => 'Provide year, term, class and between 1 and 1000 students.']);
+    echo json_encode(['success' => false, 'message' => 'Provide year, term, and between 1 and 1000 students.']);
+    exit;
+}
+
+try {
+    $className = ame_class_roster_import_class($rows, $className);
+} catch (InvalidArgumentException $error) {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'message' => $error->getMessage()]);
     exit;
 }
 

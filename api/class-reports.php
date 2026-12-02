@@ -281,9 +281,7 @@ try {
     }
 
     if ($hasStudentRows) {
-        $deleteMarks = $pdo->prepare('DELETE FROM teacher_student_marks WHERE school_id = :school_id AND staff_member_id = :staff_id AND academic_year_id = :year_id AND term = :term AND class_name = :class_name AND subject = :subject AND assessment_type = :assessment_type AND assessment_number = :assessment_number');
-        $deleteMarks->execute(['school_id' => (int) $teacherStaff['school_id'], 'staff_id' => (int) $teacherStaff['id'], 'year_id' => $academicYearId, 'term' => $term, 'class_name' => $className, 'subject' => $subject, 'assessment_type' => $assessmentType, 'assessment_number' => $assessmentNumber]);
-
+        $deleteMark = $pdo->prepare('DELETE FROM teacher_student_marks WHERE school_id = :school_id AND staff_member_id = :staff_id AND academic_year_id = :year_id AND term = :term AND class_name = :class_name AND subject = :subject AND assessment_type = :assessment_type AND assessment_number = :assessment_number AND student_id = :student_id');
         $insertMarks = $pdo->prepare('INSERT INTO teacher_student_marks (school_id, staff_member_id, academic_year_id, term, class_name, subject, assessment_type, assessment_number, student_id, student_name, mark, submitted_by_user_id) VALUES (:school_id, :staff_id, :year_id, :term, :class_name, :subject, :assessment_type, :assessment_number, :student_id, :student_name, :mark, :user_id)');
         foreach ($normalizedStudents as $student) {
             $studentId = null;
@@ -301,6 +299,17 @@ try {
             if (!$studentId) {
                 throw new DomainException('Assessment rows could not be linked to unique learner records. Import the class list with student numbers and retry.');
             }
+            $deleteMark->execute([
+                'school_id' => (int) $teacherStaff['school_id'],
+                'staff_id' => (int) $teacherStaff['id'],
+                'year_id' => $academicYearId,
+                'term' => $term,
+                'class_name' => $className,
+                'subject' => $subject,
+                'assessment_type' => $assessmentType,
+                'assessment_number' => $assessmentNumber,
+                'student_id' => $studentId,
+            ]);
             $insertMarks->execute([
                 'school_id' => (int) $teacherStaff['school_id'],
                 'staff_id' => (int) $teacherStaff['id'],

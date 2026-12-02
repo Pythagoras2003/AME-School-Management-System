@@ -25,6 +25,15 @@ function ame_report_descriptor(float $average): array
     return ['grade' => 'F', 'descriptor' => 'Needs Support'];
 }
 
+function ame_primary_report_descriptor(float $average): array
+{
+    if ($average >= 80) return ['grade' => 'E', 'descriptor' => 'Excellent'];
+    if ($average >= 70) return ['grade' => 'VG', 'descriptor' => 'Very good'];
+    if ($average >= 60) return ['grade' => 'G', 'descriptor' => 'Good'];
+    if ($average >= 40) return ['grade' => 'S', 'descriptor' => 'Sufficient'];
+    return ['grade' => 'NS', 'descriptor' => 'Not sufficient'];
+}
+
 function ame_report_school_scope(array $user, PDO $pdo, string $requestedCode): ?int
 {
     if (!$user['is_admin']) return (int) $user['school_id'];
@@ -38,14 +47,16 @@ function ame_report_school_scope(array $user, PDO $pdo, string $requestedCode): 
 $year = filter_var($_GET['year'] ?? $_POST['year'] ?? date('Y'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 2000, 'max_range' => 2100]]);
 $term = filter_var($_GET['term'] ?? $_POST['term'] ?? 1, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 3]]);
 $schoolCode = trim((string) ($_GET['school'] ?? $_POST['school'] ?? ''));
+$className = trim((string) ($_GET['class_name'] ?? $_POST['class_name'] ?? ''));
+if ($className === 'ALL') $className = '';
 $schoolId = ame_report_school_scope($user, $pdo, $schoolCode);
 if ($user['role_code'] === 'PRINCIPAL') {
     $schoolId = (int) $user['school_id'];
 }
 
-if (!$year || !$term || $schoolId === -1) {
+if (!$year || !$term || $schoolId === -1 || strlen($className) > 80) {
     http_response_code(400);
-    echo json_encode(['success' => false, 'message' => 'Choose a valid academic year, term, and school.']);
+    echo json_encode(['success' => false, 'message' => 'Choose a valid academic year, term, school, and class.']);
     exit;
 }
 
@@ -69,8 +80,23 @@ if ($schoolId !== null) {
     $params['school_id'] = $schoolId;
 }
 
+$classNamesStmt = $pdo->prepare('SELECT DISTINCT e.grade_or_class
+    FROM enrolments e
+    JOIN students st ON st.id = e.student_id AND st.school_id = e.school_id
+    JOIN academic_years ay ON ay.id = e.academic_year_id AND ay.school_id = e.school_id
+    WHERE ay.name = :year AND e.term = :term AND e.enrolment_status = \'enrolled\' AND st.status = \'active\'
+        AND e.grade_or_class IS NOT NULL AND TRIM(e.grade_or_class) <> \'\'' . $scope . '
+    ORDER BY e.grade_or_class');
+$classNamesStmt->execute($params);
+$classNames = array_column($classNamesStmt->fetchAll(), 'grade_or_class');
+
+if ($className !== '') {
+    $scope .= ' AND e.grade_or_class = :class_name';
+    $params['class_name'] = $className;
+}
+
 $studentStmt = $pdo->prepare('SELECT st.id AS student_id, st.student_number, st.first_name, st.last_name, e.grade_or_class, e.term,
-        s.id AS school_id, s.code AS school_code, s.name AS school_name, s.postal_address,
+        s.id AS school_id, s.code AS school_code, s.name AS school_name, s.category AS school_category, s.postal_address,
         s.phone AS school_phone, s.email AS school_email, ay.id AS academic_year_id, ay.name AS academic_year
     FROM enrolments e
     JOIN students st ON st.id = e.student_id AND st.school_id = e.school_id
@@ -81,11 +107,32 @@ $studentStmt = $pdo->prepare('SELECT st.id AS student_id, st.student_number, st.
 $studentStmt->execute($params);
 $students = $studentStmt->fetchAll();
 
+$attendanceParams = ['year' => (string) $year, 'term' => $term];
+$attendanceScope = '';
+if ($schoolId !== null) {
+    $attendanceScope .= ' AND a.school_id = :school_id';
+    $attendanceParams['school_id'] = $schoolId;
+}
+$attendanceStmt = $pdo->prepare('SELECT a.school_id, a.student_id, COUNT(DISTINCT a.attendance_date) AS days_absent
+    FROM student_attendance a
+    JOIN academic_years ay ON ay.id = a.academic_year_id AND ay.school_id = a.school_id
+    WHERE ay.name = :year AND a.term = :term AND a.status = \'absent\'' . $attendanceScope . '
+    GROUP BY a.school_id, a.student_id');
+$attendanceStmt->execute($attendanceParams);
+$attendanceByStudent = [];
+foreach ($attendanceStmt->fetchAll() as $attendance) {
+    $attendanceByStudent[$attendance['school_id'] . '|' . $attendance['student_id']] = (int) $attendance['days_absent'];
+}
+
 $markScope = ' AND ay.name = :year AND t.term = :term';
 $markParams = ['year' => (string) $year, 'term' => $term];
 if ($schoolId !== null) {
     $markScope .= ' AND t.school_id = :school_id';
     $markParams['school_id'] = $schoolId;
+}
+if ($className !== '') {
+    $markScope .= ' AND t.class_name = :class_name';
+    $markParams['class_name'] = $className;
 }
 $markStmt = $pdo->prepare('SELECT t.school_id, t.academic_year_id, t.term, t.class_name, t.subject, t.assessment_type, t.assessment_number, t.student_name, t.mark
     FROM teacher_student_marks t
@@ -98,23 +145,49 @@ $marksByKey = [];
 foreach ($marks as $mark) {
     $key = strtolower(trim((string) $mark['school_id'])) . '|' . strtolower(trim((string) $mark['class_name'])) . '|' . strtolower(trim((string) $mark['student_name']));
     $subject = trim((string) ($mark['subject'] ?: 'Unassigned subject'));
-    $marksByKey[$key][$subject][] = (int) $mark['mark'];
+    $marksByKey[$key][$subject][] = [
+        'mark' => (int) $mark['mark'],
+        'assessment_type' => $mark['assessment_type'],
+        'assessment_number' => (int) $mark['assessment_number'],
+    ];
 }
 
 $reportCards = [];
 foreach ($students as $student) {
     $key = (string) $student['school_id'] . '|' . strtolower(trim((string) $student['grade_or_class'])) . '|' . strtolower(trim((string) $student['first_name'] . ' ' . $student['last_name']));
+    $isPrimarySchool = strtolower(trim((string) $student['school_category'])) === 'primary school';
     $subjects = [];
     $allSubjectAverages = [];
     foreach (($marksByKey[$key] ?? []) as $subject => $subjectMarks) {
-        $average = round(array_sum($subjectMarks) / count($subjectMarks), 2);
-        $gradeInfo = ame_report_descriptor($average);
-        $subjects[] = array_merge(['subject' => $subject, 'average' => $average, 'assessments' => count($subjectMarks)], $gradeInfo);
+        $allMarks = array_column($subjectMarks, 'mark');
+        $testMarks = array_column(array_filter($subjectMarks, static fn(array $mark): bool => $mark['assessment_type'] === 'test'), 'mark');
+        $examMarks = array_column(array_filter($subjectMarks, static fn(array $mark): bool => $mark['assessment_type'] === 'exam'), 'mark');
+        $assessmentBuckets = [];
+        foreach ($subjectMarks as $subjectMark) {
+            $assessmentKey = $subjectMark['assessment_type'] . '_' . $subjectMark['assessment_number'];
+            $assessmentBuckets[$assessmentKey][] = $subjectMark['mark'];
+        }
+        $assessmentAverages = [];
+        foreach ($assessmentBuckets as $assessmentKey => $assessmentValues) {
+            $assessmentAverages[$assessmentKey] = round(array_sum($assessmentValues) / count($assessmentValues), 2);
+        }
+        $average = round(array_sum($allMarks) / count($allMarks), 2);
+        $gradeInfo = $isPrimarySchool ? ame_primary_report_descriptor($average) : ame_report_descriptor($average);
+        $subjects[] = array_merge([
+            'subject' => $subject,
+            'average' => $average,
+            'test_average' => count($testMarks) ? round(array_sum($testMarks) / count($testMarks), 2) : null,
+            'exam_average' => count($examMarks) ? round(array_sum($examMarks) / count($examMarks), 2) : null,
+            'assessment_marks' => $assessmentAverages,
+            'assessments' => count($subjectMarks),
+        ], $gradeInfo);
         $allSubjectAverages[] = $average;
     }
     usort($subjects, fn(array $a, array $b): int => strcmp($a['subject'], $b['subject']));
     $overall = count($allSubjectAverages) ? round(array_sum($allSubjectAverages) / count($allSubjectAverages), 2) : null;
-    $descriptor = $overall === null ? ['grade' => '-', 'descriptor' => 'Pending marks'] : ame_report_descriptor($overall);
+    $descriptor = $overall === null
+        ? ['grade' => '-', 'descriptor' => 'Pending marks']
+        : ($isPrimarySchool ? ame_primary_report_descriptor($overall) : ame_report_descriptor($overall));
 
     $reportCards[] = [
         'student_id' => (int) $student['student_id'],
@@ -123,6 +196,7 @@ foreach ($students as $student) {
         'school_id' => (int) $student['school_id'],
         'school_code' => $student['school_code'],
         'school_name' => $student['school_name'],
+        'school_category' => $student['school_category'],
         'school_emblem' => ame_school_emblem_asset($student['school_code']),
         'school_postal_address' => $student['postal_address'],
         'school_phone' => $student['school_phone'],
@@ -131,6 +205,7 @@ foreach ($students as $student) {
         'academic_year' => $student['academic_year'],
         'term' => (int) $student['term'],
         'class_name' => $student['grade_or_class'],
+        'days_absent' => $attendanceByStudent[$student['school_id'] . '|' . $student['student_id']] ?? 0,
         'subjects' => $subjects,
         'overall_average' => $overall,
         'grade' => $descriptor['grade'],
@@ -204,4 +279,4 @@ foreach ($reportCards as &$card) {
 }
 unset($card);
 
-echo json_encode(['success' => true, 'report_cards' => $reportCards]);
+echo json_encode(['success' => true, 'classes' => $classNames, 'report_cards' => $reportCards]);

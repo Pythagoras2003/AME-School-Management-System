@@ -492,6 +492,26 @@ CREATE TABLE IF NOT EXISTS teacher_timetable_entries (
     CONSTRAINT chk_timetable_time CHECK (ends_at > starts_at)
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS teacher_planner_tasks (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    school_id BIGINT UNSIGNED NOT NULL,
+    staff_member_id BIGINT UNSIGNED NOT NULL,
+    created_by_user_id BIGINT UNSIGNED NOT NULL,
+    title VARCHAR(160) NOT NULL,
+    description TEXT NULL,
+    due_date DATE NOT NULL,
+    due_time TIME NULL,
+    status ENUM('open', 'completed') NOT NULL DEFAULT 'open',
+    completed_at DATETIME NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_teacher_planner_tasks_owner_due (school_id, staff_member_id, due_date, status),
+    CONSTRAINT fk_teacher_planner_tasks_school FOREIGN KEY (school_id) REFERENCES schools (id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    CONSTRAINT fk_teacher_planner_tasks_staff_school FOREIGN KEY (staff_member_id, school_id) REFERENCES staff_members (id, school_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    CONSTRAINT fk_teacher_planner_tasks_creator FOREIGN KEY (created_by_user_id) REFERENCES users (id) ON UPDATE RESTRICT ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS teacher_student_marks (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     school_id BIGINT UNSIGNED NOT NULL,

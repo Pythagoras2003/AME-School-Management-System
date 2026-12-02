@@ -40,6 +40,21 @@ if ($currentUser['role_code'] === 'TEACHER') {
     $teacherProfileStmt->execute(['user_id' => (int) $currentUser['id']]);
     $teacherProfile = $teacherProfileStmt->fetch() ?: null;
 }
+$teacherCoreSubject = trim((string) ($teacherProfile['subject'] ?? ''));
+$teacherAdditionalSubjects = json_decode($teacherProfile['additional_subjects'] ?? '[]', true);
+if (!is_array($teacherAdditionalSubjects)) {
+    $teacherAdditionalSubjects = [];
+}
+$teacherSubjectOptions = [];
+foreach (array_merge([$teacherCoreSubject], $teacherAdditionalSubjects) as $subjectOption) {
+    if (!is_scalar($subjectOption)) {
+        continue;
+    }
+    $subjectOption = trim((string) $subjectOption);
+    if ($subjectOption !== '' && !in_array($subjectOption, $teacherSubjectOptions, true)) {
+        $teacherSubjectOptions[] = $subjectOption;
+    }
+}
 if ($currentUser['is_admin']) {
     $managedSchools = ame_db()->query("SELECT id, code, name FROM schools WHERE status = 'active' ORDER BY name")->fetchAll();
     $reportSchools = ame_db()->query('SELECT id, code, name, postal_address, phone, email, fax_cell_phone FROM schools ORDER BY name')->fetchAll();
@@ -471,12 +486,13 @@ $csrfToken = ame_csrf_token();
                     <button onclick="switchTab('dashboard')" data-tab="dashboard" class="nav-btn nav-pill-active w-full flex items-center gap-3 px-3 py-2 rounded-lg transition hover:bg-white/5 text-left">
                         <i class="fa-solid fa-grid-2 w-4 text-center text-ame-gold"></i>
                         <span class="fa-solid fa-chart-line w-4 text-center text-ame-gold hidden"></span>
-                        <span>School overview</span>
+                        <span><?php echo $currentUser['role_code'] === 'TEACHER' ? 'My teaching' : 'School overview'; ?></span>
                     </button>
                     <?php if ($currentUser['role_code'] === 'TEACHER'): ?>
                         <button onclick="switchTab('my-class')" data-tab="my-class" class="nav-btn w-full flex items-center gap-3 px-3 py-2 rounded-lg transition hover:bg-white/5 text-left"><i class="fa-solid fa-people-group w-4 text-center text-emerald-300"></i><span>My class enrolment</span></button>
                         <button onclick="switchTab('class-list')" data-tab="class-list" class="nav-btn w-full flex items-center gap-3 px-3 py-2 rounded-lg transition hover:bg-white/5 text-left"><i class="fa-solid fa-list-check w-4 text-center text-emerald-300"></i><span>Class list</span></button>
                         <button onclick="switchTab('attendance')" data-tab="attendance" class="nav-btn w-full flex items-center gap-3 px-3 py-2 rounded-lg transition hover:bg-white/5 text-left"><i class="fa-solid fa-calendar-check w-4 text-center text-emerald-300"></i><span>Attendance</span></button>
+                        <button onclick="window.location.href='<?php echo htmlspecialchars(ame_app_url('guardian-management.php#guardian-messages-section'), ENT_QUOTES, 'UTF-8'); ?>'" class="nav-btn w-full flex items-center gap-3 px-3 py-2 rounded-lg transition hover:bg-white/5 text-left"><i class="fa-solid fa-message w-4 text-center text-emerald-300"></i><span>Parent messages</span></button>
                     <?php endif; ?>
                     <button onclick="switchTab('gis')" data-tab="gis" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg transition hover:bg-white/5 text-left">
                         <div class="flex items-center gap-3">
@@ -684,7 +700,7 @@ $csrfToken = ame_csrf_token();
                         <div class="flex items-center gap-2 text-xs text-slate-500 truncate">
                             <span class="hidden sm:inline font-medium text-slate-400">AME-SMS</span>
                             <i class="fa-solid fa-chevron-right text-[9px] hidden sm:inline text-slate-300"></i>
-                            <span id="breadcrumb-current" class="font-heading font-bold text-sm sm:text-base text-ame-navy truncate">School overview</span>
+                            <span id="breadcrumb-current" class="font-heading font-bold text-sm sm:text-base text-ame-navy truncate"><?php echo $currentUser['role_code'] === 'TEACHER' ? 'My teaching' : 'School overview'; ?></span>
                         </div>
                     </div>
 
@@ -756,6 +772,110 @@ $csrfToken = ame_csrf_token();
                 <!-- ========================================================= -->
                 <section id="view-dashboard" class="view-section space-y-6">
 
+                    <?php if ($currentUser['role_code'] === 'TEACHER'): ?>
+                        <div class="rounded-2xl bg-gradient-to-br from-ame-navy to-emerald-900 p-6 text-white shadow-card">
+                            <div class="flex flex-wrap items-end justify-between gap-5">
+                                <div>
+                                    <div class="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-200">Teacher workspace</div>
+                                    <h1 class="mt-1 font-heading text-2xl font-extrabold tracking-tight sm:text-3xl">My teaching overview</h1>
+                                    <p class="mt-2 text-sm text-slate-200">Welcome, <?php echo htmlspecialchars($displayName, ENT_QUOTES, 'UTF-8'); ?>. Focus on your classes, learners, and their progress.</p>
+                                </div>
+                                <div class="flex flex-wrap items-end gap-2">
+                                    <label class="text-xs font-semibold text-slate-100">Academic year
+                                        <input id="teacher-overview-year" type="number" min="2000" max="2100" value="<?php echo $currentAcademicYear; ?>" onchange="loadTeacherOverview(); loadTeacherPlanner();" class="mt-1 block w-28 rounded-md border border-white/30 bg-white px-3 py-2 text-slate-900">
+                                    </label>
+                                    <label class="text-xs font-semibold text-slate-100">Term
+                                        <select id="teacher-overview-term" onchange="loadTeacherOverview(); loadTeacherPlanner();" class="mt-1 block rounded-md border border-white/30 bg-white px-3 py-2 text-slate-900">
+                                            <option value="1"<?php echo $currentAcademicTerm === 1 ? ' selected' : ''; ?>>Term 1</option>
+                                            <option value="2"<?php echo $currentAcademicTerm === 2 ? ' selected' : ''; ?>>Term 2</option>
+                                            <option value="3"<?php echo $currentAcademicTerm === 3 ? ' selected' : ''; ?>>Term 3</option>
+                                        </select>
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                            <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-card"><span class="text-[11px] font-semibold text-slate-500">My classes</span><div id="teacher-overview-class-count" class="mt-1 text-2xl font-extrabold text-ame-navy">—</div></div>
+                            <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-card"><span class="text-[11px] font-semibold text-slate-500">Learner records in my classes</span><div id="teacher-overview-learner-count" class="mt-1 text-2xl font-extrabold text-ame-navy">—</div></div>
+                            <div class="rounded-xl border border-emerald-200 bg-emerald-50 p-4 shadow-card"><span class="text-[11px] font-semibold text-emerald-700">Assessments recorded</span><div id="teacher-overview-assessment-count" class="mt-1 text-2xl font-extrabold text-ame-green">—</div></div>
+                            <div class="rounded-xl border border-amber-200 bg-amber-50 p-4 shadow-card"><span class="text-[11px] font-semibold text-amber-800">Open planner tasks</span><div id="teacher-planner-open-task-count" class="mt-1 text-2xl font-extrabold text-amber-700">—</div></div>
+                            <div class="rounded-xl border border-sky-200 bg-sky-50 p-4 shadow-card"><span class="text-[11px] font-semibold text-sky-800">Parent messages awaiting reply</span><div id="teacher-overview-message-count" class="mt-1 text-2xl font-extrabold text-sky-800">—</div></div>
+                        </div>
+                        <div class="grid items-start gap-4 xl:grid-cols-3">
+                            <div class="order-2 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-card xl:col-span-3">
+                                <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
+                                    <div><h2 class="font-heading text-sm font-bold text-ame-navy">My classes and learners</h2><p class="mt-1 text-xs text-slate-500">Choose a class to view its learners or enter assessment marks.</p></div>
+                                    <div class="flex flex-wrap gap-2">
+                                        <button type="button" onclick="switchTab('class-list')" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">Open class list</button>
+                                        <button type="button" onclick="switchTab('attendance')" class="rounded-md bg-ame-green px-3 py-2 text-xs font-semibold text-white hover:bg-ame-greenHover">Take attendance</button>
+                                    </div>
+                                </div>
+                                <div id="teacher-overview-classes" class="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">
+                                    <div class="rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-500">Loading your classes…</div>
+                                </div>
+                            </div>
+                            <div class="order-1 grid items-start gap-4 xl:col-span-3 xl:grid-cols-3">
+                                <section class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-card xl:col-span-2">
+                                    <div class="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
+                                        <div><h2 class="font-heading text-sm font-bold text-ame-navy">My planner</h2><p class="mt-1 text-[11px] text-slate-500">Classes, meetings, and task dates</p></div>
+                                        <div class="flex items-center gap-1">
+                                            <span class="mr-1 rounded-full bg-sky-50 px-2 py-1 text-[10px] font-semibold text-sky-800">Staff meetings: <span id="teacher-overview-meeting-count">—</span></span>
+                                            <button id="teacher-planner-previous" type="button" class="rounded-md border border-slate-200 px-2 py-1 text-xs font-bold text-slate-600 hover:bg-slate-50" aria-label="Previous month">‹</button>
+                                            <button id="teacher-planner-next" type="button" class="rounded-md border border-slate-200 px-2 py-1 text-xs font-bold text-slate-600 hover:bg-slate-50" aria-label="Next month">›</button>
+                                        </div>
+                                    </div>
+                                    <div class="p-3">
+                                        <div id="teacher-planner-month" class="mb-2 text-center text-xs font-bold text-ame-navy" aria-live="polite"></div>
+                                        <div class="grid grid-cols-7 gap-1 text-center text-[10px] font-semibold text-slate-400" aria-hidden="true">
+                                            <span>Su</span><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span>
+                                        </div>
+                                        <div id="teacher-planner-calendar" class="mt-1 grid grid-cols-7 gap-1" aria-label="Monthly planner calendar"></div>
+                                        <div class="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-slate-500">
+                                            <span><i class="mr-1 inline-block h-2 w-2 rounded-full bg-ame-green"></i>Classes</span>
+                                            <span><i class="mr-1 inline-block h-2 w-2 rounded-full bg-amber-500"></i>Tasks</span>
+                                            <span><i class="mr-1 inline-block h-2 w-2 rounded-full bg-sky-500"></i>Meetings</span>
+                                        </div>
+                                        <div class="mt-3 border-t border-slate-100 pt-3">
+                                            <div id="teacher-planner-selected-date" class="text-xs font-bold text-ame-navy"></div>
+                                            <div id="teacher-planner-agenda" class="mt-2 space-y-2" aria-live="polite"><p class="text-[11px] text-slate-500">Loading your planner…</p></div>
+                                        </div>
+                                    </div>
+                                </section>
+                                <section class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-card xl:col-span-1">
+                                    <div class="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
+                                        <div><h2 class="font-heading text-sm font-bold text-ame-navy">My tasks</h2><p class="mt-1 text-[11px] text-slate-500">Personal reminders and follow-ups</p></div>
+                                        <button id="teacher-planner-add-button" type="button" class="rounded-md bg-ame-green px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-ame-greenHover">Add task</button>
+                                    </div>
+                                    <form id="teacher-planner-task-form" class="hidden space-y-2 border-b border-slate-100 bg-slate-50 p-3">
+                                        <label class="block text-[11px] font-semibold text-slate-700">Task
+                                            <input name="title" type="text" maxlength="160" required class="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs" placeholder="e.g. Prepare Grade 5 assessments">
+                                        </label>
+                                        <div class="grid grid-cols-2 gap-2">
+                                            <label class="text-[11px] font-semibold text-slate-700">Due date
+                                                <input name="due_date" type="date" required class="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-2 text-xs">
+                                            </label>
+                                            <label class="text-[11px] font-semibold text-slate-700">Time (optional)
+                                                <input name="due_time" type="time" class="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-2 text-xs">
+                                            </label>
+                                        </div>
+                                        <label class="block text-[11px] font-semibold text-slate-700">Notes (optional)
+                                            <textarea name="description" rows="2" maxlength="1000" class="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs"></textarea>
+                                        </label>
+                                        <div class="flex justify-end gap-2">
+                                            <button id="teacher-planner-cancel-button" type="button" class="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-600">Cancel</button>
+                                            <button type="submit" class="rounded-md bg-ame-navy px-3 py-1.5 text-[11px] font-semibold text-white">Save task</button>
+                                        </div>
+                                    </form>
+                                    <div id="teacher-planner-task-status" class="sr-only" aria-live="polite"></div>
+                                    <div id="teacher-planner-task-list" class="max-h-[360px] divide-y divide-slate-100 overflow-y-auto px-3">
+                                        <p class="py-3 text-[11px] text-slate-500">Loading tasks…</p>
+                                    </div>
+                                </section>
+                            </div>
+                        </div>
+                    <?php endif; ?>
+
+                    <div id="school-operations-overview" class="<?php echo $currentUser['role_code'] === 'TEACHER' ? 'hidden ' : ''; ?>space-y-6">
                     <?php if ($currentUser['role_code'] === 'TEACHER'): ?>
                         <div class="rounded-xl border border-emerald-200 bg-emerald-50/70 px-5 py-4">
                             <div class="text-[11px] font-bold uppercase tracking-wider text-emerald-800">Teaching profile</div>
@@ -967,10 +1087,11 @@ $csrfToken = ame_csrf_token();
                             </div>
                         </div>
                     </div>
+                    </div>
 
                     <div id="early-warning-panel" class="rounded-xl border border-slate-200 bg-white shadow-card overflow-hidden">
                         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
-                            <div><h3 class="font-heading text-sm font-bold text-ame-navy"><?php echo in_array($currentUser['role_code'], ['SYSTEM_ADMIN', 'PRINCIPAL'], true) ? 'Academic & support priorities' : 'Early-warning watchlist'; ?></h3><p class="mt-1 text-xs text-slate-500"><?php echo in_array($currentUser['role_code'], ['SYSTEM_ADMIN', 'PRINCIPAL'], true) ? 'Summary indicators for the selected school scope.' : 'Risk is based on assessment performance, attendance, and overdue support follow-ups.'; ?></p></div>
+                            <div><h3 class="font-heading text-sm font-bold text-ame-navy"><?php echo in_array($currentUser['role_code'], ['SYSTEM_ADMIN', 'PRINCIPAL'], true) ? 'Academic & support priorities' : ($currentUser['role_code'] === 'TEACHER' ? 'Attendance & learner performance' : 'Early-warning watchlist'); ?></h3><p class="mt-1 text-xs text-slate-500"><?php echo in_array($currentUser['role_code'], ['SYSTEM_ADMIN', 'PRINCIPAL'], true) ? 'Summary indicators for the selected school scope.' : ($currentUser['role_code'] === 'TEACHER' ? 'Review attendance, assessment results, and support needs for learners who may need follow-up.' : 'Risk is based on assessment performance, attendance, and overdue support follow-ups.'); ?></p></div>
                             <div class="flex flex-wrap items-center gap-2">
                                 <label class="text-xs font-semibold text-slate-600">Year<input id="early-warning-year" type="number" min="2000" max="2100" value="<?php echo (int) date('Y'); ?>" onchange="loadEarlyWarnings()" class="ml-2 w-24 rounded-md border border-slate-300 px-2 py-2"></label>
                                 <label class="text-xs font-semibold text-slate-600">Term<select id="early-warning-term" onchange="loadEarlyWarnings()" class="ml-2 rounded-md border border-slate-300 bg-white px-2 py-2"><option value="1">Term 1</option><option value="2">Term 2</option><option value="3">Term 3</option></select></label>
@@ -1000,6 +1121,7 @@ $csrfToken = ame_csrf_token();
                     <?php endif; ?>
 
                     <!-- BOTTOM ROW: QUICK INSTITUTION REGISTRY -->
+                    <div id="school-admin-dashboard-panels" class="<?php echo $currentUser['role_code'] === 'TEACHER' ? 'hidden ' : ''; ?>space-y-6">
                     <div class="grid grid-cols-1">
                         
                         <!-- Quick Institution Directory -->
@@ -1029,6 +1151,7 @@ $csrfToken = ame_csrf_token();
                             </div>
                         </div>
 
+                    </div>
                     </div>
                 </section>
 
@@ -2600,8 +2723,9 @@ $csrfToken = ame_csrf_token();
                         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
                             <div><h3 class="font-heading text-sm font-bold text-ame-navy">Term report cards and promotion register</h3><p class="mt-1 text-xs text-slate-500">Subject averages, class rank, descriptors, and principal approval.</p></div>
                             <div class="flex flex-wrap items-center gap-2">
-                                <input id="report-card-year" type="number" min="2000" max="2100" value="2026" class="rounded-md border border-slate-300 px-3 py-2 text-xs">
-                                <select id="report-card-term" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs"><option value="1">Term 1</option><option value="2">Term 2</option><option value="3">Term 3</option></select>
+                                <input id="report-card-year" type="number" min="2000" max="2100" value="2026" onchange="resetReportCardClassFilter()" class="rounded-md border border-slate-300 px-3 py-2 text-xs">
+                                <select id="report-card-term" onchange="resetReportCardClassFilter()" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs"><option value="1">Term 1</option><option value="2">Term 2</option><option value="3">Term 3</option></select>
+                                <select id="report-card-class" aria-label="Filter report cards by class" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs"><option value="ALL">All classes</option></select>
                                 <?php if ($currentUser['is_admin']): ?><select id="report-card-school" onchange="loadReportCards()" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs"><option value="ALL">All schools</option><?php foreach ($managedSchools as $managedSchool): ?><option value="<?php echo htmlspecialchars($managedSchool['code'], ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($managedSchool['name'], ENT_QUOTES, 'UTF-8'); ?></option><?php endforeach; ?></select><?php endif; ?>
                                 <button type="button" onclick="loadReportCards()" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700">Load cards</button>
                                 <?php if (in_array($currentUser['role_code'], ['SYSTEM_ADMIN', 'PRINCIPAL'], true)): ?><button type="button" onclick="approveAllReportCards()" class="rounded-md bg-ame-green px-3 py-2 text-xs font-semibold text-white">Approve class cards</button><?php endif; ?>
@@ -2666,6 +2790,7 @@ $csrfToken = ame_csrf_token();
                         <button type="button" role="tab" aria-selected="true" data-document-category="All" onclick="filterDocumentsCategory('All')" class="document-category-tab rounded-lg border border-ame-green bg-ame-green px-3 py-2 text-xs font-semibold text-white">All Documents</button>
                         <button type="button" role="tab" aria-selected="false" data-document-category="School Report" onclick="filterDocumentsCategory('School Report')" class="document-category-tab rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:border-emerald-300">School Reports</button>
                         <button type="button" role="tab" aria-selected="false" data-document-category="School Information" onclick="filterDocumentsCategory('School Information')" class="document-category-tab rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:border-emerald-300">School Information</button>
+                        <?php if ($currentUser['is_admin'] || in_array($currentUser['role_code'], ['PRINCIPAL', 'TEACHER'], true)): ?><button type="button" role="tab" aria-selected="false" data-document-category="Teacher Records" onclick="filterDocumentsCategory('Teacher Records')" class="document-category-tab rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:border-emerald-300">Teacher Records</button><?php endif; ?>
                         <button type="button" role="tab" aria-selected="false" data-document-category="Vacancy Declaration" onclick="filterDocumentsCategory('Vacancy Declaration')" class="document-category-tab rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:border-emerald-300">Vacancy Declarations</button>
                         <button type="button" role="tab" aria-selected="false" data-document-category="Teacher Transfer" onclick="filterDocumentsCategory('Teacher Transfer')" class="document-category-tab rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:border-emerald-300">Teacher Transfers</button>
                     </div>
@@ -2770,7 +2895,10 @@ $csrfToken = ame_csrf_token();
                             <div class="flex flex-wrap items-end gap-2">
                                 <label class="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm">
                                     <span class="block text-[10px] font-bold uppercase tracking-wider text-emerald-700">Teaching subject</span>
-                                    <select id="active-teacher-subject" onchange="changeActiveTeacherSubject(this.value)" class="mt-1 min-w-44 rounded-md border border-emerald-300 bg-white px-2 py-1 text-sm font-bold text-ame-navy"></select>
+                                    <select id="active-teacher-subject" onchange="changeActiveTeacherSubject(this.value)" class="mt-1 min-w-44 rounded-md border border-emerald-300 bg-white px-2 py-1 text-sm font-bold text-ame-navy">
+                                        <?php foreach ($teacherSubjectOptions as $subjectOption): ?><option value="<?php echo htmlspecialchars($subjectOption, ENT_QUOTES, 'UTF-8'); ?>"<?php echo $subjectOption === $teacherCoreSubject ? ' selected' : ''; ?>><?php echo htmlspecialchars($subjectOption, ENT_QUOTES, 'UTF-8'); ?></option><?php endforeach; ?>
+                                        <?php if (!$teacherSubjectOptions): ?><option value="" selected disabled>Subject not set</option><?php endif; ?>
+                                    </select>
                                 </label>
                                 <button type="button" onclick="openTeacherSubjects()" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700">Manage subjects</button>
                             </div>
@@ -2819,7 +2947,10 @@ $csrfToken = ame_csrf_token();
                                 <p id="class-list-sync-notice" class="mt-2 hidden text-xs text-amber-800" aria-live="polite"></p>
                             </div>
                             <div class="flex flex-wrap items-center gap-2">
-                                <select id="class-list-subject" onchange="changeActiveTeacherSubject(this.value); loadTeacherClassList(); loadAttendanceClasses()" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs"></select>
+                                <select id="class-list-subject" onchange="changeActiveTeacherSubject(this.value); loadTeacherClassList(); loadAttendanceClasses()" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs">
+                                    <?php foreach ($teacherSubjectOptions as $subjectOption): ?><option value="<?php echo htmlspecialchars($subjectOption, ENT_QUOTES, 'UTF-8'); ?>"<?php echo $subjectOption === $teacherCoreSubject ? ' selected' : ''; ?>><?php echo htmlspecialchars($subjectOption, ENT_QUOTES, 'UTF-8'); ?></option><?php endforeach; ?>
+                                    <?php if (!$teacherSubjectOptions): ?><option value="" selected disabled>Subject not set</option><?php endif; ?>
+                                </select>
                                 <input id="class-list-year" type="number" min="2000" max="2100" value="2026" onchange="loadTeacherClassList()" class="rounded-md border border-slate-300 px-3 py-2 text-xs">
                                 <select id="class-list-term" onchange="loadTeacherClassList()" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs"><option value="1">Term 1</option><option value="2">Term 2</option><option value="3">Term 3</option></select>
                                 <select id="class-list-filter" onchange="loadTeacherClassList()" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs"><option value="ALL">All classes</option></select>
@@ -2872,7 +3003,10 @@ $csrfToken = ame_csrf_token();
                             <h2 class="font-heading text-lg font-bold text-ame-navy">Attendance</h2>
                             <p class="mt-1 text-xs text-slate-600">Record and review attendance for one of your classes.</p>
                             <div class="mt-4 flex flex-wrap items-end gap-3">
-                                <label class="text-xs font-semibold text-slate-700">Teaching subject<select id="attendance-subject" onchange="changeActiveTeacherSubject(this.value); loadAttendanceClasses()" class="mt-1 block min-w-40 rounded-md border border-slate-300 bg-white px-3 py-2"></select></label>
+                                <label class="text-xs font-semibold text-slate-700">Teaching subject<select id="attendance-subject" onchange="changeActiveTeacherSubject(this.value); loadAttendanceClasses()" class="mt-1 block min-w-40 rounded-md border border-slate-300 bg-white px-3 py-2">
+                                    <?php foreach ($teacherSubjectOptions as $subjectOption): ?><option value="<?php echo htmlspecialchars($subjectOption, ENT_QUOTES, 'UTF-8'); ?>"<?php echo $subjectOption === $teacherCoreSubject ? ' selected' : ''; ?>><?php echo htmlspecialchars($subjectOption, ENT_QUOTES, 'UTF-8'); ?></option><?php endforeach; ?>
+                                    <?php if (!$teacherSubjectOptions): ?><option value="" selected disabled>Subject not set</option><?php endif; ?>
+                                </select></label>
                                 <label class="text-xs font-semibold text-slate-700">Academic year<input id="attendance-year" type="number" min="2000" max="2100" value="2026" onchange="loadAttendanceClasses()" class="mt-1 block w-28 rounded-md border border-slate-300 px-3 py-2"></label>
                                 <label class="text-xs font-semibold text-slate-700">Term<select id="attendance-term" onchange="loadAttendanceClasses()" class="mt-1 block rounded-md border border-slate-300 bg-white px-3 py-2"><option value="1">Term 1</option><option value="2">Term 2</option><option value="3">Term 3</option></select></label>
                                 <label class="text-xs font-semibold text-slate-700">Class<select id="attendance-class-filter" onchange="loadClassAttendance()" class="mt-1 block min-w-40 rounded-md border border-slate-300 bg-white px-3 py-2"><option value="">Select class</option></select></label>
@@ -2884,6 +3018,7 @@ $csrfToken = ame_csrf_token();
                                 <button type="button" onclick="saveClassAttendance()" class="rounded-md bg-ame-green px-4 py-2 text-xs font-bold text-white">Save attendance</button>
                                 <span id="class-attendance-status" class="text-xs text-slate-600" aria-live="polite"></span>
                             </div>
+                            <p class="mt-2 text-[11px] text-slate-500">Notes are optional. Leave them blank when students are present and no extra context is needed.</p>
                             <?php if ($currentUser['role_code'] === 'TEACHER'): ?>
                             <div class="mt-3 rounded-lg border border-amber-200 bg-amber-50/70 p-3">
                                 <div class="mb-2 flex flex-wrap items-end gap-2 pl-5">
@@ -2906,7 +3041,7 @@ $csrfToken = ame_csrf_token();
                                 </div>
                             </div>
                             <?php endif; ?>
-                            <div class="mt-3 overflow-x-auto"><table class="w-full text-left text-xs"><thead class="bg-slate-50 text-[11px] uppercase text-slate-500"><tr><th class="px-3 py-2">Student</th><th class="px-3 py-2">Status</th><th class="px-3 py-2">Note</th></tr></thead><tbody id="class-attendance-body" class="divide-y divide-slate-100"><tr><td colspan="3" class="px-3 py-3 text-slate-500">Select a class and attendance date.</td></tr></tbody></table></div>
+                            <div class="mt-3 overflow-x-auto"><table class="w-full text-left text-xs"><thead class="bg-slate-50 text-[11px] uppercase text-slate-500"><tr><th class="px-3 py-2">Student</th><th class="px-3 py-2">Status</th><th class="px-3 py-2">Note (optional)</th></tr></thead><tbody id="class-attendance-body" class="divide-y divide-slate-100"><tr><td colspan="3" class="px-3 py-3 text-slate-500">Select a class and attendance date.</td></tr></tbody></table></div>
                         </div>
                         <?php if ($currentUser['is_admin'] || $currentUser['role_code'] === 'PRINCIPAL'): ?>
                             <div class="rounded-xl border border-slate-200 bg-white p-5 shadow-card">
@@ -2984,12 +3119,12 @@ $csrfToken = ame_csrf_token();
                             </div>
                             <p id="timetable-status" class="mt-3 text-xs text-slate-500" aria-live="polite">Choose a year and term to load the timetable.</p>
                         </div>
-                        <?php if ($currentUser['is_admin']): ?>
+                        <?php if ($currentUser['is_admin'] || $currentUser['role_code'] === 'TEACHER'): ?>
                             <form id="timetable-entry-form" onsubmit="saveTimetableEntry(event)" class="rounded-xl border border-sky-200 bg-white p-5 shadow-card">
                                 <h3 id="timetable-form-title" class="font-heading text-sm font-bold text-ame-navy">Add weekly period</h3>
                                 <input id="timetable-entry-id" name="entry_id" type="hidden" value="0">
                                 <div class="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                                    <label class="text-xs font-semibold text-slate-700">Teacher<select id="timetable-teacher" name="staff_member_id" required class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2"><option value="">Choose school first</option></select></label>
+                                    <?php if ($currentUser['is_admin']): ?><label class="text-xs font-semibold text-slate-700">Teacher<select id="timetable-teacher" name="staff_member_id" required class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2"><option value="">Choose school first</option></select></label><?php endif; ?>
                                     <label class="text-xs font-semibold text-slate-700">Day<select name="day_of_week" required class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2"><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option></select></label>
                                     <label class="text-xs font-semibold text-slate-700">Start time<input name="starts_at" type="time" required class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></label>
                                     <label class="text-xs font-semibold text-slate-700">End time<input name="ends_at" type="time" required class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"></label>
@@ -2999,6 +3134,23 @@ $csrfToken = ame_csrf_token();
                                 </div>
                                 <div class="mt-3 flex flex-wrap items-center gap-3"><button id="timetable-save-button" class="rounded-md bg-ame-green px-4 py-2 text-xs font-bold text-white">Save period</button><button id="timetable-cancel-edit" type="button" onclick="resetTimetableForm()" class="hidden rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700">Cancel edit</button><span id="timetable-form-status" class="text-xs text-slate-600" aria-live="polite"></span></div>
                             </form>
+                        <?php endif; ?>
+                        <?php if ($currentUser['role_code'] === 'TEACHER'): ?>
+                            <div class="grid gap-4 lg:grid-cols-2">
+                                <form id="timetable-csv-form" onsubmit="importTeacherTimetableCsv(event)" class="rounded-xl border border-emerald-200 bg-white p-5 shadow-card">
+                                    <h3 class="font-heading text-sm font-bold text-ame-navy">Import timetable from CSV</h3>
+                                    <p class="mt-1 text-xs leading-5 text-slate-600">Download the template and add one period per row. Use Monday–Saturday and 24-hour times such as 08:00; leave room blank if there is none. Import replaces your timetable for the selected year and term only.</p>
+                                    <a href="<?php echo htmlspecialchars(ame_app_url('templates/teacher-timetable-template.csv'), ENT_QUOTES, 'UTF-8'); ?>" download class="mt-3 inline-flex items-center gap-2 text-xs font-semibold text-ame-green hover:underline"><i class="fa-solid fa-download" aria-hidden="true"></i> Download CSV template</a>
+                                    <label class="mt-3 block text-xs font-semibold text-slate-700">Timetable CSV (max 1 MB, 100 periods)<input name="timetable_csv" type="file" accept=".csv,text/csv" required class="mt-1 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs"></label>
+                                    <div class="mt-3 flex flex-wrap items-center gap-3"><button id="timetable-csv-button" type="submit" class="rounded-md bg-ame-green px-4 py-2 text-xs font-bold text-white">Replace selected term</button><span id="timetable-csv-status" class="text-xs text-slate-600" aria-live="polite"></span></div>
+                                </form>
+                                <form id="timetable-pdf-form" onsubmit="uploadTeacherTimetablePdf(event)" class="rounded-xl border border-amber-200 bg-white p-5 shadow-card">
+                                    <h3 class="font-heading text-sm font-bold text-ame-navy">Submit timetable PDF for review</h3>
+                                    <p class="mt-1 text-xs leading-5 text-slate-600">PDFs are stored in your private Teacher Records for your principal or system administrator to review. They are not automatically read into the timetable.</p>
+                                    <label class="mt-3 block text-xs font-semibold text-slate-700">Timetable PDF (max 10 MB)<input name="document" type="file" accept=".pdf,application/pdf" required class="mt-1 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs"></label>
+                                    <div class="mt-3 flex flex-wrap items-center gap-3"><button id="timetable-pdf-button" type="submit" class="rounded-md border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700">Upload PDF for review</button><span id="timetable-pdf-status" class="text-xs text-slate-600" aria-live="polite"></span></div>
+                                </form>
+                            </div>
                         <?php endif; ?>
                         <div class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-card">
                             <div class="overflow-x-auto"><table class="w-full text-left text-xs"><thead class="bg-slate-50 text-[10px] uppercase text-slate-500"><tr><th class="px-4 py-3">Day</th><th class="px-4 py-3">Time</th><th class="px-4 py-3">Teacher</th><th class="px-4 py-3">Subject</th><th class="px-4 py-3">Class</th><th class="px-4 py-3">Room</th><th class="px-4 py-3">Actions</th></tr></thead><tbody id="timetable-entries-body" class="divide-y divide-slate-100"><tr><td colspan="7" class="px-4 py-4 text-slate-500">Select a school, year, and term to view the timetable.</td></tr></tbody></table></div>
@@ -3115,10 +3267,29 @@ $csrfToken = ame_csrf_token();
         let schoolProfileRequestId = 0;
         let SCHOOL_SERVICES = [];
         let FACILITY_DATA = [];
-        let ACTIVE_TEACHER_SUBJECT = <?php echo json_encode($teacherProfile['subject'] ?? '', JSON_UNESCAPED_UNICODE); ?>;
-        let TEACHER_ADDITIONAL_SUBJECTS = <?php echo json_encode(is_array(json_decode($teacherProfile['additional_subjects'] ?? '[]', true)) ? json_decode($teacherProfile['additional_subjects'] ?? '[]', true) : [], JSON_UNESCAPED_UNICODE); ?>;
-        let TEACHER_SUBJECTS = <?php echo json_encode(array_values(array_unique(array_filter(array_merge([$teacherProfile['subject'] ?? ''], is_array(json_decode($teacherProfile['additional_subjects'] ?? '[]', true)) ? json_decode($teacherProfile['additional_subjects'] ?? '[]', true) : []))))); ?>;
+        const CORE_TEACHER_SUBJECT = <?php echo json_encode($teacherCoreSubject, JSON_UNESCAPED_UNICODE); ?>;
+        let ACTIVE_TEACHER_SUBJECT = CORE_TEACHER_SUBJECT;
+        let TEACHER_ADDITIONAL_SUBJECTS = <?php echo json_encode($teacherAdditionalSubjects, JSON_UNESCAPED_UNICODE); ?>;
+        let TEACHER_SUBJECTS = <?php echo json_encode($teacherSubjectOptions, JSON_UNESCAPED_UNICODE); ?>;
         let ACTION_REMINDER_REQUEST_ID = 0;
+        let TEACHER_OVERVIEW_REQUEST_ID = 0;
+        let TEACHER_PLANNER_REQUEST_ID = 0;
+        let TEACHER_PLANNER_MONTH = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+        let TEACHER_PLANNER_SELECTED_DATE = new Date();
+        let TEACHER_PLANNER_MEETING_ERROR = '';
+        let TEACHER_PLANNER_MEETINGS_LOADING = true;
+        let TEACHER_PLANNER_DATA = {
+            monthTasks: [],
+            openTasks: [],
+            openTaskCount: 0,
+            scheduleEntries: [],
+            taskLoading: true,
+            scheduleLoading: true,
+            taskError: '',
+            scheduleError: '',
+            scheduleNotice: ''
+        };
+        let PENDING_TEACHER_CLASS_FILTER = '';
 
         function closeActionReminders() {
             const panel = document.getElementById('action-reminders-panel');
@@ -3238,6 +3409,7 @@ $csrfToken = ame_csrf_token();
         async function loadGuardianMessageCount() {
             const badge = document.getElementById('guardian-message-count');
             if (!badge) return;
+            const overviewCount = document.getElementById('teacher-overview-message-count');
             try {
                 const response = await fetch(appUrl('api/guardian-management.php?action=message_count'), {
                     credentials: 'same-origin',
@@ -3253,25 +3425,51 @@ $csrfToken = ame_csrf_token();
                     ? `${count} guardian message${count === 1 ? '' : 's'} awaiting a school reply`
                     : 'No guardian messages awaiting a school reply';
                 badge.setAttribute('aria-label', badge.title);
+                if (overviewCount) {
+                    overviewCount.textContent = String(count);
+                    overviewCount.title = badge.title;
+                }
             } catch (error) {
                 badge.textContent = '!';
                 badge.classList.remove('hidden');
                 badge.title = error.message || 'Guardian message count could not be refreshed.';
                 badge.setAttribute('aria-label', badge.title);
+                if (overviewCount) {
+                    overviewCount.textContent = '!';
+                    overviewCount.title = badge.title;
+                }
+            }
+        }
+
+        function initializeTeacherWorkspace() {
+            initializeTeacherPlanner();
+            loadTeacherOverview();
+            loadTeacherPlanner();
+            loadSchoolMeetings();
+            initializeSchoolMeetingForm();
+            loadEarlyWarnings();
+            loadGuardianMessageCount();
+        }
+
+        if (currentRole === 'teacher') {
+            if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', initializeTeacherWorkspace, { once: true });
+            } else {
+                initializeTeacherWorkspace();
             }
         }
 
         // 3. INITIALIZE ON LOAD
         window.onload = function () {
-            initCharts();
+            if (currentRole !== 'teacher') initCharts();
             applyRBACAndFilters();
             initializeTeacherSubjects();
-            loadEarlyWarnings();
+            if (currentRole !== 'teacher') loadEarlyWarnings();
             initializeFinancePeriod();
             toggleFinancePeriodInputs();
             loadFinanceReport();
             if (CURRENT_USER.roleCode === 'BURSAR') loadBursarReceiptHistory();
-            loadGuardianMessageCount();
+            if (currentRole !== 'teacher') loadGuardianMessageCount();
             loadActionReminders();
             window.setInterval(() => {
                 if (document.visibilityState === 'visible') loadGuardianMessageCount();
@@ -3292,7 +3490,7 @@ $csrfToken = ame_csrf_token();
             loadDocumentsRepository();
             loadStudentsData();
             loadStaffData();
-            if (['SYSTEM_ADMIN', 'PRINCIPAL', 'SECRETARY', 'TEACHER'].includes(CURRENT_USER.roleCode)) {
+            if (['SYSTEM_ADMIN', 'PRINCIPAL', 'SECRETARY'].includes(CURRENT_USER.roleCode)) {
                 loadSchoolMeetings();
                 initializeSchoolMeetingForm();
             }
@@ -3608,6 +3806,11 @@ $csrfToken = ame_csrf_token();
                 scopeBadge.innerHTML = `<i class="fa-solid fa-filter text-[10px]"></i> Filtered: ${s.name}`;
                 scopeDesc.textContent = `Super Admin inspecting ${s.name} (${s.region} Region • ${s.inkhundla}).`;
                 sidebarPill.innerHTML = `<i class="fa-solid fa-school text-ame-gold text-[10px]"></i><span class="truncate">${s.name}</span>`;
+            } else if (currentRole === 'teacher') {
+                scopeBadge.className = 'inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-semibold';
+                scopeBadge.innerHTML = '<i class="fa-solid fa-lock text-[10px]"></i> Teacher workspace';
+                scopeDesc.textContent = 'Your workspace is focused on your classes and learners.';
+                sidebarPill.innerHTML = '<i class="fa-solid fa-people-group text-emerald-400 text-[10px]"></i><span class="truncate">My classes</span>';
             } else {
                 const s = getSchoolById(currentSchoolFilter);
                 const finNote = hasFinance ? 'Financial access granted for this institution.' : 'Financial modules strictly hidden (Section 6.1).';
@@ -4228,7 +4431,7 @@ $csrfToken = ame_csrf_token();
                 const record = saved[`id:${studentId}`] || {};
                 const baseStatus = record.status || '';
                 const baseNote = record.note || '';
-                return `<tr><td class="px-3 py-2 font-semibold">${escapeHTML(row.student_name)}${row.student_number ? `<span class="ml-1 text-[10px] font-normal text-slate-500">${escapeHTML(row.student_number)}</span>` : ''}${!studentId ? '<span class="ml-1 text-[10px] text-amber-700">Not linked</span>' : ''}</td><td class="px-3 py-2"><select data-attendance-id="${studentId}" data-attendance-version="${escapeHTML(record.updated_at || '')}" data-base-status="${escapeHTML(baseStatus)}" data-base-note="${escapeHTML(baseNote)}" ${studentId ? '' : 'disabled'} class="rounded-md border border-slate-300 bg-white px-2 py-1"><option value="present" ${record.status === 'present' ? 'selected' : ''}>Present</option><option value="absent" ${record.status === 'absent' ? 'selected' : ''}>Absent</option><option value="late" ${record.status === 'late' ? 'selected' : ''}>Late</option><option value="excused" ${record.status === 'excused' ? 'selected' : ''}>Excused</option></select></td><td class="px-3 py-2"><input data-attendance-note="${studentId}" ${studentId ? '' : 'disabled'} maxlength="500" value="${escapeHTML(record.note || '')}" class="w-full rounded-md border border-slate-300 px-2 py-1"></td></tr>`;
+                return `<tr><td class="px-3 py-2 font-semibold">${escapeHTML(row.student_name)}${row.student_number ? `<span class="ml-1 text-[10px] font-normal text-slate-500">${escapeHTML(row.student_number)}</span>` : ''}${!studentId ? '<span class="ml-1 text-[10px] text-amber-700">Not linked</span>' : ''}</td><td class="px-3 py-2"><select data-attendance-id="${studentId}" data-attendance-version="${escapeHTML(record.updated_at || '')}" data-base-status="${escapeHTML(baseStatus)}" data-base-note="${escapeHTML(baseNote)}" ${studentId ? '' : 'disabled'} class="rounded-md border border-slate-300 bg-white px-2 py-1"><option value="present" ${record.status === 'present' ? 'selected' : ''}>Present</option><option value="absent" ${record.status === 'absent' ? 'selected' : ''}>Absent</option><option value="late" ${record.status === 'late' ? 'selected' : ''}>Late</option><option value="excused" ${record.status === 'excused' ? 'selected' : ''}>Excused</option></select></td><td class="px-3 py-2"><input data-attendance-note="${studentId}" ${studentId ? '' : 'disabled'} maxlength="500" placeholder="Optional" value="${escapeHTML(record.note || '')}" class="w-full rounded-md border border-slate-300 px-2 py-1"></td></tr>`;
             }).join('') : '<tr><td colspan="3" class="px-3 py-3 text-slate-500">No roster found for this class.</td></tr>';
         }
 
@@ -4421,9 +4624,21 @@ $csrfToken = ame_csrf_token();
 
         function initializeTeacherSubjects() {
             if (currentRole !== 'teacher') return;
-            const options = TEACHER_SUBJECTS.length ? TEACHER_SUBJECTS : [ACTIVE_TEACHER_SUBJECT].filter(Boolean);
-            if (!options.length) options.push('Subject not set');
-            if (!ACTIVE_TEACHER_SUBJECT) ACTIVE_TEACHER_SUBJECT = options[0];
+            const options = [...new Set([CORE_TEACHER_SUBJECT, ...TEACHER_SUBJECTS, ...TEACHER_ADDITIONAL_SUBJECTS]
+                .map(subject => String(subject || '').trim())
+                .filter(Boolean))];
+            if (!options.length) {
+                ACTIVE_TEACHER_SUBJECT = '';
+                ['active-teacher-subject', 'class-list-subject', 'attendance-subject'].forEach(id => {
+                    const select = document.getElementById(id);
+                    if (select) select.innerHTML = '<option value="" selected disabled>Subject not set</option>';
+                });
+                return;
+            }
+            const currentSubject = String(ACTIVE_TEACHER_SUBJECT || '').trim();
+            ACTIVE_TEACHER_SUBJECT = options.includes(currentSubject)
+                ? currentSubject
+                : (options.includes(CORE_TEACHER_SUBJECT) ? CORE_TEACHER_SUBJECT : options[0]);
             ['active-teacher-subject', 'class-list-subject', 'attendance-subject'].forEach(id => {
                 const select = document.getElementById(id);
                 if (!select) return;
@@ -4451,7 +4666,7 @@ $csrfToken = ame_csrf_token();
                 const result = await response.json();
                 if (!response.ok || !result.success) throw new Error(result.message || 'Subjects could not be saved.');
                 TEACHER_ADDITIONAL_SUBJECTS = result.subjects || [];
-                TEACHER_SUBJECTS = [...new Set([ACTIVE_TEACHER_SUBJECT, ...TEACHER_ADDITIONAL_SUBJECTS].filter(Boolean))];
+                TEACHER_SUBJECTS = [...new Set([CORE_TEACHER_SUBJECT, ACTIVE_TEACHER_SUBJECT, ...TEACHER_ADDITIONAL_SUBJECTS].filter(Boolean))];
                 initializeTeacherSubjects();
                 if (status) status.textContent = result.message;
             } catch (error) {
@@ -4460,14 +4675,15 @@ $csrfToken = ame_csrf_token();
         }
 
         function changeActiveTeacherSubject(subject) {
-            if (!subject) return;
-            ACTIVE_TEACHER_SUBJECT = subject;
+            const selectedSubject = String(subject || '').trim();
+            if (!selectedSubject) return;
+            ACTIVE_TEACHER_SUBJECT = selectedSubject;
             clearSelectedStudentHistory();
             const search = document.getElementById('student-roster-search');
             if (search) search.value = '';
             ['active-teacher-subject', 'class-list-subject', 'attendance-subject'].forEach(id => {
                 const select = document.getElementById(id);
-                if (select) select.value = subject;
+                if (select) select.value = selectedSubject;
             });
             loadClassReports();
         }
@@ -4621,6 +4837,430 @@ $csrfToken = ame_csrf_token();
             const count = form.querySelectorAll('[name="student_names[]"]').length;
             const hidden = document.getElementById('teacher-student-count');
             if (hidden) hidden.value = String(count);
+        }
+
+        async function loadTeacherOverview() {
+            const container = document.getElementById('teacher-overview-classes');
+            if (!container || currentRole !== 'teacher') return;
+
+            const requestId = ++TEACHER_OVERVIEW_REQUEST_ID;
+            const year = document.getElementById('teacher-overview-year')?.value || new Date().getFullYear();
+            const term = document.getElementById('teacher-overview-term')?.value || '1';
+            container.innerHTML = '<div class="rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-500">Loading your classes…</div>';
+
+            try {
+                const params = new URLSearchParams({ year });
+                const response = await fetch(appUrl(`api/class-reports.php?${params}`));
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'Your classes could not be loaded.');
+                if (requestId !== TEACHER_OVERVIEW_REQUEST_ID) return;
+
+                const groups = new Map();
+                const ensureGroup = row => {
+                    const className = String(row.class_name || '').trim();
+                    const subject = String(row.subject || '').trim();
+                    if (!className) return null;
+                    const key = `${className.toLocaleLowerCase()}|${subject.toLocaleLowerCase()}`;
+                    if (!groups.has(key)) {
+                        groups.set(key, {
+                            className,
+                            subject,
+                            learners: new Set(),
+                            classListLearners: new Set(),
+                            reportedLearnerCount: 0,
+                            assessmentCount: 0
+                        });
+                    }
+                    return groups.get(key);
+                };
+                const learnerKey = row => {
+                    if (Number(row.student_id) > 0) return `id:${Number(row.student_id)}`;
+                    const studentNumber = String(row.student_number || '').trim();
+                    if (studentNumber) return `number:${studentNumber.toLocaleLowerCase()}`;
+                    return `name:${String(row.student_name || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase()}`;
+                };
+
+                (Array.isArray(result.reports) ? result.reports : [])
+                    .filter(row => Number(row.term) === Number(term))
+                    .forEach(report => {
+                        const group = ensureGroup(report);
+                        if (group) group.reportedLearnerCount = Math.max(group.reportedLearnerCount, Number(report.student_count) || 0);
+                    });
+                (Array.isArray(result.roster) ? result.roster : [])
+                    .filter(row => Number(row.term) === Number(term))
+                    .forEach(student => {
+                        const group = ensureGroup(student);
+                        if (group) {
+                            const key = learnerKey(student);
+                            group.learners.add(key);
+                            group.classListLearners.add(key);
+                        }
+                    });
+                const termMarks = (Array.isArray(result.student_marks) ? result.student_marks : [])
+                    .filter(row => Number(row.term) === Number(term));
+                termMarks.forEach(mark => {
+                    const group = ensureGroup(mark);
+                    if (group) {
+                        group.learners.add(learnerKey(mark));
+                        group.assessmentCount += 1;
+                    }
+                });
+
+                const classes = [...groups.values()].sort((a, b) =>
+                    a.className.localeCompare(b.className) || a.subject.localeCompare(b.subject)
+                );
+                const learnerClasses = new Set();
+                classes.forEach(group => group.learners.forEach(key => learnerClasses.add(`${group.className.toLocaleLowerCase()}|${key}`)));
+                const classCount = new Set(classes.map(group => group.className.toLocaleLowerCase())).size;
+                document.getElementById('teacher-overview-class-count').textContent = String(classCount);
+                document.getElementById('teacher-overview-learner-count').textContent = String(learnerClasses.size);
+                document.getElementById('teacher-overview-assessment-count').textContent = String(termMarks.length);
+
+                container.innerHTML = classes.length ? classes.map(group => {
+                    const learnerCount = group.learners.size || group.reportedLearnerCount;
+                    const learnerLabel = group.classListLearners.size
+                        ? 'learners on class list'
+                        : (group.learners.size ? 'learners with marks' : 'learners reported');
+                    return `<article class="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+                        <div class="flex items-start justify-between gap-3">
+                            <div><h3 class="font-heading text-sm font-bold text-ame-navy">${escapeHTML(group.className)}</h3><p class="mt-1 text-xs text-slate-500">${escapeHTML(group.subject || 'Subject not set')}</p></div>
+                            <span class="rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-bold text-emerald-800">${learnerCount} ${learnerCount === 1 ? 'learner' : 'learners'}</span>
+                        </div>
+                        <p class="mt-3 text-xs text-slate-600">${group.learners.size ? learnerLabel : 'Class list not yet recorded'} · ${group.assessmentCount} ${group.assessmentCount === 1 ? 'assessment' : 'assessments'} saved</p>
+                        <div class="mt-4 flex flex-wrap gap-2">
+                            <button type="button" data-teacher-action="learners" data-teacher-class="${escapeHTML(group.className)}" data-teacher-subject="${escapeHTML(group.subject)}" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">View learners</button>
+                            <button type="button" data-teacher-action="marks" data-teacher-class="${escapeHTML(group.className)}" data-teacher-subject="${escapeHTML(group.subject)}" class="rounded-md bg-ame-green px-3 py-2 text-xs font-semibold text-white hover:bg-ame-greenHover">Enter marks</button>
+                        </div>
+                    </article>`;
+                }).join('') : '<div class="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-5 text-sm text-slate-600 sm:col-span-2 lg:col-span-3">No classes were found for this year and term. Open the class list to add your learners, or enter a class record to get started.</div>';
+
+                container.querySelectorAll('[data-teacher-action]').forEach(button => {
+                    button.addEventListener('click', () => openTeacherOverviewClass(
+                        button.dataset.teacherClass || '',
+                        button.dataset.teacherSubject || '',
+                        button.dataset.teacherAction || ''
+                    ));
+                });
+            } catch (error) {
+                if (requestId !== TEACHER_OVERVIEW_REQUEST_ID) return;
+                container.innerHTML = `<div class="rounded-lg border border-rose-200 bg-rose-50 p-4 text-xs text-rose-700 sm:col-span-2 lg:col-span-3">${escapeHTML(error.message || 'Your classes could not be loaded.')}</div>`;
+                ['teacher-overview-class-count', 'teacher-overview-learner-count', 'teacher-overview-assessment-count'].forEach(id => {
+                    document.getElementById(id).textContent = '—';
+                });
+            }
+        }
+
+        function teacherPlannerDateKey(date) {
+            const year = date.getFullYear();
+            const month = String(date.getMonth() + 1).padStart(2, '0');
+            const day = String(date.getDate()).padStart(2, '0');
+            return `${year}-${month}-${day}`;
+        }
+
+        function teacherPlannerDateLabel(date) {
+            return date.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+        }
+
+        async function loadTeacherPlanner() {
+            if (currentRole !== 'teacher') return;
+            const requestId = ++TEACHER_PLANNER_REQUEST_ID;
+            const year = TEACHER_PLANNER_MONTH.getFullYear();
+            const month = TEACHER_PLANNER_MONTH.getMonth() + 1;
+            const academicYear = document.getElementById('teacher-overview-year')?.value || String(new Date().getFullYear());
+            const term = document.getElementById('teacher-overview-term')?.value || '1';
+            const params = new URLSearchParams({ year: String(year), month: String(month) });
+            const timetableParams = new URLSearchParams({ year: String(academicYear), term: String(term) });
+            TEACHER_PLANNER_DATA.taskLoading = true;
+            TEACHER_PLANNER_DATA.scheduleLoading = true;
+            TEACHER_PLANNER_DATA.monthTasks = [];
+            TEACHER_PLANNER_DATA.openTasks = [];
+            TEACHER_PLANNER_DATA.scheduleEntries = [];
+            TEACHER_PLANNER_DATA.taskError = '';
+            TEACHER_PLANNER_DATA.scheduleError = '';
+            TEACHER_PLANNER_DATA.scheduleNotice = '';
+            renderTeacherPlanner();
+
+            const requestJson = async url => {
+                const response = await fetch(appUrl(url), { credentials: 'same-origin', cache: 'no-store' });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'Planner data could not be loaded.');
+                return result;
+            };
+            const [tasksResult, timetableResult] = await Promise.allSettled([
+                requestJson(`api/teacher-planner.php?${params}`),
+                requestJson(`api/timetable.php?${timetableParams}`)
+            ]);
+            if (requestId !== TEACHER_PLANNER_REQUEST_ID) return;
+
+            TEACHER_PLANNER_DATA.taskError = '';
+            TEACHER_PLANNER_DATA.scheduleError = '';
+            TEACHER_PLANNER_DATA.scheduleNotice = '';
+            if (tasksResult.status === 'fulfilled') {
+                const result = tasksResult.value;
+                const openTaskCount = Number(result.open_task_count);
+                if (!Array.isArray(result.month_tasks) || !Array.isArray(result.open_tasks)
+                    || !Number.isSafeInteger(openTaskCount) || openTaskCount < 0) {
+                    TEACHER_PLANNER_DATA.taskError = 'Planner tasks returned an invalid response.';
+                } else {
+                    TEACHER_PLANNER_DATA.monthTasks = result.month_tasks;
+                    TEACHER_PLANNER_DATA.openTasks = result.open_tasks;
+                    TEACHER_PLANNER_DATA.openTaskCount = openTaskCount;
+                    const count = document.getElementById('teacher-planner-open-task-count');
+                    if (count) {
+                        count.textContent = String(TEACHER_PLANNER_DATA.openTaskCount);
+                        count.title = `${TEACHER_PLANNER_DATA.openTaskCount} open personal planner task${TEACHER_PLANNER_DATA.openTaskCount === 1 ? '' : 's'}`;
+                    }
+                }
+            }
+            if (tasksResult.status === 'rejected' || TEACHER_PLANNER_DATA.taskError) {
+                TEACHER_PLANNER_DATA.monthTasks = [];
+                TEACHER_PLANNER_DATA.openTasks = [];
+                if (tasksResult.status === 'rejected') {
+                    TEACHER_PLANNER_DATA.taskError = tasksResult.reason instanceof Error ? tasksResult.reason.message : 'Planner tasks could not be loaded.';
+                }
+                const count = document.getElementById('teacher-planner-open-task-count');
+                if (count) {
+                    count.textContent = '!';
+                    count.title = TEACHER_PLANNER_DATA.taskError;
+                }
+            }
+            if (timetableResult.status === 'fulfilled') {
+                const result = timetableResult.value;
+                if (!Array.isArray(result.entries)) {
+                    TEACHER_PLANNER_DATA.scheduleError = 'Your timetable returned an invalid response.';
+                } else {
+                    TEACHER_PLANNER_DATA.scheduleEntries = result.entries;
+                    if (!result.year_exists) TEACHER_PLANNER_DATA.scheduleNotice = `Academic year ${academicYear} is not set up for your school yet.`;
+                }
+            }
+            if (timetableResult.status === 'rejected' || TEACHER_PLANNER_DATA.scheduleError) {
+                TEACHER_PLANNER_DATA.scheduleEntries = [];
+                if (timetableResult.status === 'rejected') {
+                    TEACHER_PLANNER_DATA.scheduleError = timetableResult.reason instanceof Error
+                        ? timetableResult.reason.message
+                        : 'Your timetable could not be loaded.';
+                }
+            }
+            TEACHER_PLANNER_DATA.taskLoading = false;
+            TEACHER_PLANNER_DATA.scheduleLoading = false;
+            renderTeacherPlanner();
+        }
+
+        function renderTeacherPlanner() {
+            const monthLabel = document.getElementById('teacher-planner-month');
+            const calendar = document.getElementById('teacher-planner-calendar');
+            const agenda = document.getElementById('teacher-planner-agenda');
+            const selectedDate = document.getElementById('teacher-planner-selected-date');
+            const taskList = document.getElementById('teacher-planner-task-list');
+            if (!monthLabel || !calendar || !agenda || !selectedDate || !taskList) return;
+
+            const year = TEACHER_PLANNER_MONTH.getFullYear();
+            const month = TEACHER_PLANNER_MONTH.getMonth();
+            monthLabel.textContent = TEACHER_PLANNER_MONTH.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+            selectedDate.textContent = teacherPlannerDateLabel(TEACHER_PLANNER_SELECTED_DATE);
+
+            const firstWeekday = new Date(year, month, 1).getDay();
+            const daysInMonth = new Date(year, month + 1, 0).getDate();
+            const cells = Array.from({ length: firstWeekday }, () => '<span aria-hidden="true" class="min-h-9"></span>');
+            for (let day = 1; day <= daysInMonth; day += 1) {
+                const date = new Date(year, month, day);
+                const dateKey = teacherPlannerDateKey(date);
+                const hasClasses = TEACHER_PLANNER_DATA.scheduleEntries.some(entry => Number(entry.day_of_week) === date.getDay());
+                const hasTasks = TEACHER_PLANNER_DATA.monthTasks.some(task => String(task.due_date).slice(0, 10) === dateKey);
+                const hasMeeting = SCHOOL_MEETINGS_DATA.some(meeting => String(meeting.starts_at).slice(0, 10) === dateKey);
+                const selected = teacherPlannerDateKey(TEACHER_PLANNER_SELECTED_DATE) === dateKey;
+                const today = teacherPlannerDateKey(new Date()) === dateKey;
+                const markers = [
+                    hasClasses ? '<i class="h-1 w-1 rounded-full bg-ame-green"></i>' : '',
+                    hasTasks ? '<i class="h-1 w-1 rounded-full bg-amber-500"></i>' : '',
+                    hasMeeting ? '<i class="h-1 w-1 rounded-full bg-sky-500"></i>' : ''
+                ].filter(Boolean).join('');
+                cells.push(`<button type="button" data-planner-date="${dateKey}" aria-label="${escapeHTML(date.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }))}${selected ? ', selected' : ''}" aria-pressed="${selected}" class="flex min-h-9 flex-col items-center justify-center rounded-md text-[11px] ${selected ? 'bg-ame-navy font-bold text-white' : today ? 'border border-ame-green font-bold text-ame-green' : 'text-slate-700 hover:bg-slate-100'}">
+                    <span>${day}</span><span class="mt-0.5 flex h-1 gap-0.5">${markers}</span>
+                </button>`);
+            }
+            calendar.innerHTML = cells.join('');
+
+            const selectedKey = teacherPlannerDateKey(TEACHER_PLANNER_SELECTED_DATE);
+            const lessons = TEACHER_PLANNER_DATA.scheduleEntries
+                .filter(entry => Number(entry.day_of_week) === TEACHER_PLANNER_SELECTED_DATE.getDay())
+                .sort((a, b) => String(a.starts_at).localeCompare(String(b.starts_at)));
+            const tasks = TEACHER_PLANNER_DATA.monthTasks
+                .filter(task => String(task.due_date).slice(0, 10) === selectedKey);
+            const meetings = SCHOOL_MEETINGS_DATA
+                .filter(meeting => String(meeting.starts_at).slice(0, 10) === selectedKey);
+            const agendaItems = [];
+            if (TEACHER_PLANNER_DATA.taskLoading) agendaItems.push('<p class="text-[11px] text-slate-500">Loading tasks…</p>');
+            if (TEACHER_PLANNER_DATA.scheduleLoading) agendaItems.push('<p class="text-[11px] text-slate-500">Loading timetable…</p>');
+            if (TEACHER_PLANNER_MEETINGS_LOADING) agendaItems.push('<p class="text-[11px] text-slate-500">Loading staff meetings…</p>');
+            if (TEACHER_PLANNER_DATA.taskError) agendaItems.push(`<p class="rounded-md border border-rose-200 bg-rose-50 p-2 text-[11px] text-rose-700">Tasks: ${escapeHTML(TEACHER_PLANNER_DATA.taskError)}</p>`);
+            if (TEACHER_PLANNER_DATA.scheduleError) agendaItems.push(`<p class="rounded-md border border-rose-200 bg-rose-50 p-2 text-[11px] text-rose-700">Timetable: ${escapeHTML(TEACHER_PLANNER_DATA.scheduleError)}</p>`);
+            if (TEACHER_PLANNER_DATA.scheduleNotice) agendaItems.push(`<p class="rounded-md border border-amber-200 bg-amber-50 p-2 text-[11px] text-amber-800">${escapeHTML(TEACHER_PLANNER_DATA.scheduleNotice)}</p>`);
+            if (TEACHER_PLANNER_MEETING_ERROR) agendaItems.push(`<p class="rounded-md border border-rose-200 bg-rose-50 p-2 text-[11px] text-rose-700">Staff meetings: ${escapeHTML(TEACHER_PLANNER_MEETING_ERROR)}</p>`);
+            lessons.forEach(entry => {
+                agendaItems.push(`<div class="flex items-start gap-2 rounded-md bg-emerald-50 p-2 text-[11px]"><span class="w-16 shrink-0 font-semibold text-emerald-800">${escapeHTML(String(entry.starts_at).slice(0, 5))}–${escapeHTML(String(entry.ends_at).slice(0, 5))}</span><span class="text-slate-700"><strong class="text-ame-navy">${escapeHTML(entry.subject)}</strong> · ${escapeHTML(entry.class_name)}${entry.room ? ` · ${escapeHTML(entry.room)}` : ''}</span></div>`);
+            });
+            meetings.forEach(meeting => {
+                const startsAt = new Date(String(meeting.starts_at).replace(' ', 'T'));
+                const time = Number.isNaN(startsAt.getTime()) ? '' : startsAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+                agendaItems.push(`<div class="rounded-md bg-sky-50 p-2 text-[11px]"><strong class="text-sky-900">${escapeHTML(time || 'Meeting')}</strong><span class="ml-2 text-slate-700">${escapeHTML(meeting.title)} · ${escapeHTML(meeting.venue)}</span></div>`);
+            });
+            tasks.forEach(task => {
+                const time = String(task.due_time || '').slice(0, 5);
+                const done = task.status === 'completed';
+                agendaItems.push(`<div class="rounded-md bg-amber-50 p-2 text-[11px] ${done ? 'opacity-70' : ''}"><strong class="text-amber-900">${escapeHTML(time || 'Task')}</strong><span class="ml-2 text-slate-700">${escapeHTML(task.title)}${done ? ' · Completed' : ''}</span></div>`);
+            });
+            agenda.innerHTML = agendaItems.length
+                ? agendaItems.join('')
+                : '<p class="text-[11px] text-slate-500">Nothing scheduled for this date yet.</p>';
+
+            if (TEACHER_PLANNER_DATA.taskLoading) {
+                taskList.innerHTML = '<p class="py-3 text-[11px] text-slate-500">Loading your tasks…</p>';
+            } else if (TEACHER_PLANNER_DATA.taskError) {
+                taskList.innerHTML = `<p class="py-3 text-[11px] text-rose-700">${escapeHTML(TEACHER_PLANNER_DATA.taskError)}</p>`;
+            } else if (!TEACHER_PLANNER_DATA.openTasks.length) {
+                taskList.innerHTML = '<p class="py-3 text-[11px] text-slate-500">No open tasks. Add one to remember a lesson, marking deadline, or follow-up.</p>';
+            } else {
+                const todayKey = teacherPlannerDateKey(new Date());
+                taskList.innerHTML = TEACHER_PLANNER_DATA.openTasks.map(task => {
+                    const dueDate = new Date(`${String(task.due_date).slice(0, 10)}T00:00:00`);
+                    const dateText = Number.isNaN(dueDate.getTime())
+                        ? String(task.due_date)
+                        : dueDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+                    const overdue = String(task.due_date).slice(0, 10) < todayKey;
+                    const dueLabel = `${overdue ? 'Overdue · ' : 'Due · '}${dateText}${task.due_time ? `, ${String(task.due_time).slice(0, 5)}` : ''}`;
+                    return `<article class="flex items-start gap-2 py-3">
+                        <input type="checkbox" data-planner-task-toggle="${Number(task.id)}" aria-label="Complete ${escapeHTML(task.title)}" class="mt-0.5 rounded border-slate-300 text-ame-green focus:ring-ame-green">
+                        <div class="min-w-0 flex-1">
+                            <div class="break-words text-xs font-semibold text-slate-800">${escapeHTML(task.title)}</div>
+                            <div class="mt-1 text-[10px] ${overdue ? 'font-semibold text-rose-700' : 'text-slate-500'}">${escapeHTML(dueLabel)}</div>
+                            ${task.description ? `<p class="mt-1 whitespace-pre-line break-words text-[10px] text-slate-600">${escapeHTML(task.description)}</p>` : ''}
+                        </div>
+                        <button type="button" data-planner-task-delete="${Number(task.id)}" aria-label="Delete ${escapeHTML(task.title)}" class="shrink-0 rounded px-1 text-xs font-bold text-slate-400 hover:bg-rose-50 hover:text-rose-700">×</button>
+                    </article>`;
+                }).join('');
+            }
+        }
+
+        function initializeTeacherPlanner() {
+            const previous = document.getElementById('teacher-planner-previous');
+            const next = document.getElementById('teacher-planner-next');
+            const calendar = document.getElementById('teacher-planner-calendar');
+            const addButton = document.getElementById('teacher-planner-add-button');
+            const cancelButton = document.getElementById('teacher-planner-cancel-button');
+            const form = document.getElementById('teacher-planner-task-form');
+            const taskList = document.getElementById('teacher-planner-task-list');
+            previous?.addEventListener('click', () => changeTeacherPlannerMonth(-1));
+            next?.addEventListener('click', () => changeTeacherPlannerMonth(1));
+            calendar?.addEventListener('click', event => {
+                const button = event.target.closest('[data-planner-date]');
+                if (!button) return;
+                const [year, month, day] = button.dataset.plannerDate.split('-').map(Number);
+                TEACHER_PLANNER_SELECTED_DATE = new Date(year, month - 1, day);
+                renderTeacherPlanner();
+            });
+            addButton?.addEventListener('click', () => {
+                if (!form) return;
+                form.classList.toggle('hidden');
+                if (!form.classList.contains('hidden')) {
+                    form.elements.due_date.value = teacherPlannerDateKey(TEACHER_PLANNER_SELECTED_DATE);
+                    form.elements.title.focus();
+                }
+            });
+            cancelButton?.addEventListener('click', () => {
+                form?.reset();
+                form?.classList.add('hidden');
+            });
+            form?.addEventListener('submit', saveTeacherPlannerTask);
+            taskList?.addEventListener('change', event => {
+                const checkbox = event.target.closest('[data-planner-task-toggle]');
+                if (checkbox) updateTeacherPlannerTask(checkbox.dataset.plannerTaskToggle, 'toggle', 'completed');
+            });
+            taskList?.addEventListener('click', event => {
+                const button = event.target.closest('[data-planner-task-delete]');
+                if (button) updateTeacherPlannerTask(button.dataset.plannerTaskDelete, 'delete');
+            });
+        }
+
+        function changeTeacherPlannerMonth(offset) {
+            TEACHER_PLANNER_MONTH = new Date(TEACHER_PLANNER_MONTH.getFullYear(), TEACHER_PLANNER_MONTH.getMonth() + offset, 1);
+            TEACHER_PLANNER_SELECTED_DATE = new Date(TEACHER_PLANNER_MONTH.getFullYear(), TEACHER_PLANNER_MONTH.getMonth(), 1);
+            loadTeacherPlanner();
+        }
+
+        async function saveTeacherPlannerTask(event) {
+            event.preventDefault();
+            const form = document.getElementById('teacher-planner-task-form');
+            const status = document.getElementById('teacher-planner-task-status');
+            if (!form || !status) return;
+            const data = new FormData(form);
+            data.append('action', 'save');
+            status.classList.remove('sr-only');
+            status.textContent = 'Saving task…';
+            try {
+                const response = await fetch(appUrl('api/teacher-planner.php'), {
+                    method: 'POST',
+                    headers: { 'X-CSRF-Token': CSRF_TOKEN },
+                    body: data
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'Task could not be saved.');
+                form.reset();
+                form.classList.add('hidden');
+                status.textContent = result.message;
+                await loadTeacherPlanner();
+            } catch (error) {
+                status.textContent = error instanceof Error ? error.message : 'Task could not be saved.';
+            }
+        }
+
+        async function updateTeacherPlannerTask(taskId, action, statusValue = '') {
+            const status = document.getElementById('teacher-planner-task-status');
+            const data = new FormData();
+            data.append('action', action);
+            data.append('task_id', String(taskId));
+            if (statusValue) data.append('status', statusValue);
+            try {
+                const response = await fetch(appUrl('api/teacher-planner.php'), {
+                    method: 'POST',
+                    headers: { 'X-CSRF-Token': CSRF_TOKEN },
+                    body: data
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'Planner task could not be updated.');
+                if (status) {
+                    status.classList.remove('sr-only');
+                    status.textContent = result.message;
+                }
+                await loadTeacherPlanner();
+            } catch (error) {
+                if (status) {
+                    status.classList.remove('sr-only');
+                    status.textContent = error instanceof Error ? error.message : 'Planner task could not be updated.';
+                }
+                renderTeacherPlanner();
+            }
+        }
+
+        function openTeacherOverviewClass(className, subject, action) {
+            const year = document.getElementById('teacher-overview-year')?.value || String(new Date().getFullYear());
+            const term = document.getElementById('teacher-overview-term')?.value || '1';
+            if (action === 'marks') {
+                const form = document.getElementById('class-report-form');
+                if (!form) return;
+                form.querySelector('[name="year"]').value = year;
+                form.querySelector('[name="term"]').value = term;
+                form.querySelector('[name="class_name"]').value = className;
+                if (subject) changeActiveTeacherSubject(subject);
+                switchTab('my-class');
+                return;
+            }
+
+            document.getElementById('class-list-year').value = year;
+            document.getElementById('class-list-term').value = term;
+            PENDING_TEACHER_CLASS_FILTER = className;
+            if (subject) changeActiveTeacherSubject(subject);
+            switchTab('class-list');
         }
 
         async function loadClassReports() {
@@ -5807,6 +6447,8 @@ $csrfToken = ame_csrf_token();
             body.innerHTML = `<tr><td colspan="${columnCount}" class="px-4 py-5 text-slate-500">Loading school meetings…</td></tr>`;
             summary.textContent = 'Loading school meetings…';
             SCHOOL_MEETINGS_DATA = [];
+            TEACHER_PLANNER_MEETINGS_LOADING = true;
+            renderTeacherPlanner();
             if (teacherFeed && teacherSummary) {
                 teacherSummary.textContent = 'Loading staff meetings…';
                 teacherFeed.innerHTML = '<div class="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-500">Loading staff meetings…</div>';
@@ -5823,6 +6465,8 @@ $csrfToken = ame_csrf_token();
 
                 const meetings = Array.isArray(result.meetings) ? result.meetings : [];
                 SCHOOL_MEETINGS_DATA = meetings;
+                TEACHER_PLANNER_MEETINGS_LOADING = false;
+                TEACHER_PLANNER_MEETING_ERROR = '';
                 const now = new Date();
                 const upcomingMeetings = meetings.filter(meeting => {
                     const startsAt = new Date(String(meeting.starts_at).replace(' ', 'T'));
@@ -5849,6 +6493,11 @@ $csrfToken = ame_csrf_token();
                     `;
                 }).join('') : `<tr><td colspan="${columnCount}" class="px-4 py-5 text-slate-500">No meetings are scheduled for this school.</td></tr>`;
                 summary.textContent = `${meetings.length.toLocaleString()} scheduled meeting(s) · ${upcomingCount.toLocaleString()} upcoming`;
+                const teacherMeetingCount = document.getElementById('teacher-overview-meeting-count');
+                if (teacherMeetingCount) {
+                    teacherMeetingCount.textContent = String(upcomingCount);
+                    teacherMeetingCount.title = `${upcomingCount} upcoming staff meeting${upcomingCount === 1 ? '' : 's'}`;
+                }
                 if (teacherFeed && teacherSummary) {
                     teacherSummary.textContent = upcomingCount
                         ? `${upcomingCount.toLocaleString()} upcoming staff meeting(s) for your school.`
@@ -5864,15 +6513,24 @@ $csrfToken = ame_csrf_token();
                         `;
                     }).join('') : '<div class="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-500">No upcoming staff meetings.</div>';
                 }
+                renderTeacherPlanner();
             } catch (error) {
                 SCHOOL_MEETINGS_DATA = [];
+                TEACHER_PLANNER_MEETINGS_LOADING = false;
                 const message = error instanceof Error ? error.message : 'School meetings could not be loaded.';
+                TEACHER_PLANNER_MEETING_ERROR = message;
+                const teacherMeetingCount = document.getElementById('teacher-overview-meeting-count');
+                if (teacherMeetingCount) {
+                    teacherMeetingCount.textContent = '!';
+                    teacherMeetingCount.title = message;
+                }
                 body.innerHTML = `<tr><td colspan="${columnCount}" class="px-4 py-5 text-rose-700">${escapeHTML(message)}</td></tr>`;
                 summary.textContent = 'School meetings could not be loaded.';
                 if (teacherFeed && teacherSummary) {
                     teacherSummary.textContent = 'Staff meetings could not be loaded.';
                     teacherFeed.innerHTML = `<div class="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">${escapeHTML(message)}</div>`;
                 }
+                renderTeacherPlanner();
             }
         }
 
@@ -8192,7 +8850,7 @@ $csrfToken = ame_csrf_token();
             if (activeSection) activeSection.classList.remove('hidden');
 
             const titles = {
-                dashboard: 'School overview',
+                dashboard: CURRENT_USER.roleCode === 'TEACHER' ? 'My teaching' : 'School overview',
                 meetings: CURRENT_USER.roleCode === 'TEACHER' ? 'Staff Meetings' : 'School Meetings',
                 'my-class': 'My class enrolment',
                 'class-list': 'Class list',
@@ -8484,7 +9142,7 @@ $csrfToken = ame_csrf_token();
                 } else {
                     status.textContent = `${result.entries.length.toLocaleString()} weekly period${result.entries.length === 1 ? '' : 's'} · Academic year ${escapeHTML(year)} · Term ${escapeHTML(term)}.`;
                 }
-                const canManage = CURRENT_USER.isAdmin;
+                const canManage = CURRENT_USER.isAdmin || CURRENT_USER.roleCode === 'TEACHER';
                 body.innerHTML = result.entries.length ? result.entries.map(entry => `
                     <tr class="hover:bg-slate-50">
                         <td class="whitespace-nowrap px-4 py-3 font-semibold">${TIMETABLE_DAYS[Number(entry.day_of_week) - 1] || '—'}</td>
@@ -8522,7 +9180,7 @@ $csrfToken = ame_csrf_token();
             const form = document.getElementById('timetable-entry-form');
             if (!entry || !form) return;
             form.elements.entry_id.value = entry.id;
-            form.elements.staff_member_id.value = entry.staff_member_id;
+            if (form.elements.staff_member_id) form.elements.staff_member_id.value = entry.staff_member_id;
             form.elements.day_of_week.value = entry.day_of_week;
             form.elements.starts_at.value = String(entry.starts_at).slice(0, 5);
             form.elements.ends_at.value = String(entry.ends_at).slice(0, 5);
@@ -8584,6 +9242,88 @@ $csrfToken = ame_csrf_token();
                 await loadTeacherTimetable();
             } catch (error) {
                 showToast(error instanceof Error ? error.message : 'Timetable entry could not be removed.', 'error');
+            }
+        }
+
+        async function importTeacherTimetableCsv(event) {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const button = document.getElementById('timetable-csv-button');
+            const status = document.getElementById('timetable-csv-status');
+            const year = document.getElementById('timetable-year').value;
+            const term = document.getElementById('timetable-term').value;
+            if (!form.elements.timetable_csv.files?.length) {
+                status.textContent = 'Choose a CSV file first.';
+                status.className = 'text-xs text-rose-700';
+                return;
+            }
+            if (!window.confirm(`Replace your timetable for ${year}, Term ${term}? Other terms will not be changed.`)) return;
+            const data = new FormData(form);
+            data.set('action', 'import_csv');
+            data.set('year', year);
+            data.set('term', term);
+            button.disabled = true;
+            status.className = 'text-xs text-slate-600';
+            status.textContent = 'Validating and importing timetable…';
+            try {
+                const response = await fetch(appUrl('api/timetable.php'), {
+                    method: 'POST',
+                    headers: { 'X-CSRF-Token': CSRF_TOKEN },
+                    body: data
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'The timetable CSV could not be imported.');
+                form.reset();
+                status.textContent = result.message;
+                status.className = 'text-xs text-emerald-700';
+                await loadTeacherTimetable();
+            } catch (error) {
+                status.textContent = error instanceof Error ? error.message : 'The timetable CSV could not be imported.';
+                status.className = 'text-xs text-rose-700';
+            } finally {
+                button.disabled = false;
+            }
+        }
+
+        async function uploadTeacherTimetablePdf(event) {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const button = document.getElementById('timetable-pdf-button');
+            const status = document.getElementById('timetable-pdf-status');
+            const file = form.elements.document.files?.[0];
+            if (!file) {
+                status.textContent = 'Choose a PDF file first.';
+                status.className = 'text-xs text-rose-700';
+                return;
+            }
+            const year = document.getElementById('timetable-year').value;
+            const term = document.getElementById('timetable-term').value;
+            const payload = new FormData();
+            payload.set('action', 'upload');
+            payload.set('category', 'Teacher Records');
+            payload.set('title', `Timetable ${year} Term ${term}`);
+            payload.set('tags', `teacher timetable, year ${year}, term ${term}`);
+            payload.set('document', file, file.name);
+            button.disabled = true;
+            status.className = 'text-xs text-slate-600';
+            status.textContent = 'Uploading PDF to your private Teacher Records…';
+            try {
+                const response = await fetch(appUrl('api/documents.php'), {
+                    method: 'POST',
+                    headers: { 'X-CSRF-Token': CSRF_TOKEN },
+                    body: payload
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.message || 'The timetable PDF could not be uploaded.');
+                form.reset();
+                status.textContent = `${result.message} Your principal can review it in the Documents repository.`;
+                status.className = 'text-xs text-emerald-700';
+                await loadDocumentsRepository();
+            } catch (error) {
+                status.textContent = error instanceof Error ? error.message : 'The timetable PDF could not be uploaded.';
+                status.className = 'text-xs text-rose-700';
+            } finally {
+                button.disabled = false;
             }
         }
 
@@ -9884,15 +10624,23 @@ $csrfToken = ame_csrf_token();
         const REPORT_CARD_PRINT_ROLES = ['PRINCIPAL', 'SECRETARY'];
         const canPrintReportCards = REPORT_CARD_PRINT_ROLES.includes(CURRENT_USER.roleCode);
 
+        function resetReportCardClassFilter() {
+            const classSelect = document.getElementById('report-card-class');
+            if (classSelect) classSelect.value = 'ALL';
+        }
+
         async function loadReportCards() {
             const body = document.getElementById('report-cards-body');
             if (!body) return;
             const columnCount = canPrintReportCards ? 7 : 6;
             body.innerHTML = `<tr><td colspan="${columnCount}" class="px-4 py-4 text-slate-500">Loading report cards…</td></tr>`;
             try {
+                const classSelect = document.getElementById('report-card-class');
+                const selectedClass = classSelect?.value || 'ALL';
                 const params = new URLSearchParams({
                     year: document.getElementById('report-card-year')?.value || '2026',
-                    term: document.getElementById('report-card-term')?.value || '1'
+                    term: document.getElementById('report-card-term')?.value || '1',
+                    class_name: selectedClass
                 });
                 if (CURRENT_USER.isAdmin) {
                     const schoolCode = document.getElementById('report-card-school')?.value;
@@ -9901,6 +10649,17 @@ $csrfToken = ame_csrf_token();
                 const response = await fetch(appUrl(`api/report-cards.php?${params}`));
                 const result = await response.json();
                 if (!response.ok || !result.success) throw new Error(result.message || 'Report cards could not be loaded.');
+                const availableClasses = Array.isArray(result.classes) ? result.classes : [];
+                if (classSelect) {
+                    classSelect.innerHTML = '<option value="ALL">All classes</option>' + availableClasses
+                        .map(className => `<option value="${escapeHTML(className)}">${escapeHTML(className)}</option>`)
+                        .join('');
+                    if (selectedClass !== 'ALL' && !availableClasses.includes(selectedClass)) {
+                        classSelect.value = 'ALL';
+                        return loadReportCards();
+                    }
+                    classSelect.value = selectedClass;
+                }
                 REPORT_CARD_DATA = result.report_cards || [];
                 body.innerHTML = REPORT_CARD_DATA.length ? REPORT_CARD_DATA.map(card => `
                     <tr class="hover:bg-slate-50">
@@ -9922,6 +10681,7 @@ $csrfToken = ame_csrf_token();
             data.append('action', 'approve_all');
             data.append('year', document.getElementById('report-card-year')?.value || '2026');
             data.append('term', document.getElementById('report-card-term')?.value || '1');
+            data.append('class_name', document.getElementById('report-card-class')?.value || 'ALL');
             if (CURRENT_USER.isAdmin) data.append('school', document.getElementById('report-card-school')?.value || 'ALL');
             try {
                 const response = await fetch(appUrl('api/report-cards.php'), { method: 'POST', headers: { 'X-CSRF-Token': CSRF_TOKEN }, body: data });
@@ -9934,6 +10694,230 @@ $csrfToken = ame_csrf_token();
             }
         }
 
+        function printPrimaryReportCard(card) {
+            const term = Number(card.term);
+            const className = String(card.class_name || '').trim();
+            const gradeMatch = className.match(/(?:grade\s*)?([0-7])\s*[a-z]?$/i);
+            const gradeNumber = gradeMatch ? Number(gradeMatch[1]) : null;
+            const isGradeZero = gradeNumber === 0;
+            const isFoundationPhase = gradeNumber !== null && gradeNumber >= 1 && gradeNumber <= 4;
+            const phaseTitle = isFoundationPhase ? 'FOUNDATION AND MIDDLE PHASE' : 'UPPER PHASE';
+            const subjectNames = isFoundationPhase
+                ? ['ENGLISH', 'MATHEMATICS', 'SISWATI', 'GENERAL STUDIES', 'HEALTH AND PHYSICAL EDUCATION', 'RELIGIOUS EDUCATION', 'EXPRESSIVE ARTS']
+                : ['ENGLISH', 'MATHEMATICS', 'SISWATI', 'SCIENCE', 'SOCIAL STUDIES', 'RELIGIOUS EDUCATION', 'EXPRESSIVE ARTS', 'AGRICULTURE', 'CONSUMER SCIENCE', 'HEALTH AND PHYSICAL EDUCATION'];
+            const normalizeSubject = value => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+            const subjectByName = new Map((card.subjects || []).map(subject => [normalizeSubject(subject.subject), subject]));
+            const formatMark = value => value === null || value === undefined ? '' : (typeof value === 'number' ? value.toFixed(1) : String(value));
+            const assessmentLabel = term === 2 ? 'MOCK EXAM' : 'FINAL EXAM';
+            const foundationColumns = [
+                { label: 'TESTS', value: subject => subject?.test_average },
+                ...(term > 1 ? [{ label: assessmentLabel, value: subject => subject?.exam_average }] : []),
+                { label: 'AVERAGE', value: subject => subject?.average },
+                { label: 'GRADE', value: subject => subject?.grade || '' }
+            ];
+            const upperMonthColumns = term === 1
+                ? [{ label: 'FEB', key: 'test_1' }, { label: 'MAR', key: 'test_2' }]
+                : term === 2
+                    ? [{ label: 'MAY', key: 'test_1' }, { label: 'JUNE', key: 'test_2' }]
+                    : [{ label: 'SEPTEMBER', key: 'test_1' }, { label: 'OCTOBER', key: 'test_2' }];
+            const upperColumns = [
+                ...upperMonthColumns.map(column => ({ label: column.label, value: subject => subject?.assessment_marks?.[column.key] })),
+                ...(term > 1 ? [{ label: assessmentLabel, value: subject => subject?.exam_average }] : []),
+                { label: 'FINAL MARK', value: subject => subject?.average },
+                { label: 'GRADE', value: subject => subject?.grade || '' }
+            ];
+            const markColumns = isFoundationPhase ? foundationColumns : upperColumns;
+            const columns = [
+                { label: 'SUBJECT', className: 'subject-column' },
+                ...markColumns.map(column => ({ label: column.label, value: column.value, className: 'mark-column' })),
+                { label: "TEACHER'S REMARKS", className: 'remarks-column' },
+                { label: 'SIGN', className: 'sign-column' }
+            ];
+            const subjectRows = subjectNames.map(name => {
+                const subject = subjectByName.get(normalizeSubject(name));
+                const cells = columns.slice(1).map(column => {
+                    if (!column.value) return `<td class="${column.className}">&nbsp;</td>`;
+                    const value = column.value(subject);
+                    return `<td class="${column.className}">${value === '' ? '' : escapeHTML(formatMark(value))}</td>`;
+                }).join('');
+                return `<tr><td class="subject-column">${escapeHTML(name)}</td>${cells}</tr>`;
+            }).join('');
+            const descriptorCells = [
+                ['Excellent (E)', '80–100', 'Learner is outstanding in all areas of competency'],
+                ['Very good (VG)', '70–79', 'Learner is highly proficient in most areas of competency'],
+                ['Good (G)', '60–69', 'Learner has competencies satisfactorily'],
+                ['Sufficient (S)', '40–59', 'Learner may have not achieved all competencies'],
+                ['Not sufficient (NS)', '0–39', 'Learner has not been able to reach a minimum level of competency']
+            ].map(([label, range, description]) => `<td><strong>${label}</strong><br>${range}<br>${description}</td>`).join('');
+            const schoolName = escapeHTML(card.school_name);
+            const postalAddress = card.school_postal_address
+                ? escapeHTML(card.school_postal_address).replace(/\r?\n/g, '<br>')
+                : '';
+            const contactDetails = [postalAddress, card.school_phone ? `Tel: ${escapeHTML(card.school_phone)}` : '', card.school_email ? escapeHTML(card.school_email) : '']
+                .filter(Boolean)
+                .join('<br>');
+            const logoAsset = card.school_emblem;
+            const schoolLogo = logoAsset ? `${location.origin}${appUrl(logoAsset)}` : '';
+            const schoolInitials = String(card.school_name || 'AME').split(/\s+/)
+                .filter(part => !['AME', 'PRIMARY', 'SCHOOL', 'HIGH'].includes(part.toUpperCase()))
+                .slice(0, 2)
+                .map(part => part[0] || '')
+                .join('')
+                .toUpperCase() || 'AME';
+            const emblem = schoolLogo
+                ? `<img src="${escapeHTML(schoolLogo)}" alt="${schoolName} emblem">`
+                : `<div class="emblem-placeholder">${escapeHTML(schoolInitials)}</div>`;
+            const nextTermLabel = term < 3 ? `Term ${term + 1} ${term === 1 ? 'begins' : 'opens'}` : 'Next academic year opens';
+            const termTransition = `<div class="term-transition"><span>Term ${term} closes: ................................</span><span>${escapeHTML(nextTermLabel)}: ................................</span></div>`;
+            const competencyAreas = [
+                {
+                    title: 'SOCIAL AND EMOTIONAL DEVELOPMENT',
+                    rows: [
+                        ['Self-awareness', 'Recognises own name, feelings, strengths and personal needs.'],
+                        ['Self-management', 'Begins to manage emotions, follows routines and makes simple choices.'],
+                        ['Social awareness', 'Shows care, kindness and respect towards other people.'],
+                        ['Relationships and cooperation', 'Plays, shares, takes turns and works cooperatively with others.'],
+                        ['Responsible behaviour', 'Follows classroom rules and begins to understand the consequences of actions.']
+                    ]
+                },
+                {
+                    title: 'CULTURAL HERITAGE',
+                    rows: [
+                        ['Personal and family identity', 'Identifies self and talks about family members and the role they play.'],
+                        ['Language and communication', 'Uses familiar words, greetings, songs or stories from home and community.'],
+                        ['Cultural practices and traditions', 'Recognises and participates appropriately in familiar cultural celebrations, songs, dances or customs.'],
+                        ['Community and belonging', 'Identifies familiar places, roles and people in the local community.'],
+                        ['Respect for diversity', 'Shows respect for different families, beliefs, languages and cultural practices.']
+                    ]
+                }
+            ];
+            const competencyPage = area => `
+                <section class="page competency-page">
+                    <header class="competency-header">
+                        <div><h1>${schoolName}</h1><p>LEARNING AREA: ${escapeHTML(area.title)}</p></div>
+                        ${emblem}
+                    </header>
+                    <div class="competency-details">
+                        <span>Learner's Name: <strong>${escapeHTML(card.student_name)}</strong></span>
+                        <span>Class: <strong>${escapeHTML(className)}</strong></span>
+                        <span>Term: <strong>${term}</strong></span>
+                    </div>
+                    <table class="competency-table">
+                        <thead><tr><th>Strand</th><th>Competency / Learning Outcome</th><th>Achievement<br>Teacher's Comment</th></tr></thead>
+                        <tbody>${area.rows.map(([strand, outcome]) => `<tr><td>${escapeHTML(strand)}</td><td>${escapeHTML(outcome)}</td><td class="achievement-rating">1&nbsp;&nbsp;&nbsp;2&nbsp;&nbsp;&nbsp;3&nbsp;&nbsp;&nbsp;4</td></tr>`).join('')}</tbody>
+                    </table>
+                    <p class="scale-note"><strong>Achievement scale:</strong> 4 – Exceeds expectations; 3 – Meets expectations; 2 – Developing; 1 – Needs support. Teacher to write the rating in the Achievement column.</p>
+                    ${area.title === 'CULTURAL HERITAGE' ? `
+                        <div class="comment-lines"><strong>General Teacher's Comment:</strong><span></span><span></span></div>
+                        <div class="signature-grid">
+                            <span>Class Teacher's Signature: ........................................</span><span>Date: ........................</span>
+                            <span>Head Teacher's Signature: ........................................</span><span>Date: ........................</span>
+                        </div>
+                        <div class="school-stamp">School stamp</div>` : ''}
+                </section>`;
+            const academicPage = `
+                <section class="page academic-page">
+                    <header class="school-letterhead">
+                        ${emblem}
+                        <div class="school-copy"><h1>${schoolName}</h1>${contactDetails ? `<p>${contactDetails}</p>` : ''}</div>
+                    </header>
+                    <h2 class="phase-title">${phaseTitle}</h2>
+                    <div class="learner-fields">
+                        <p>Grade: <strong>${escapeHTML(className)}</strong></p><p>Year: <strong>${escapeHTML(card.academic_year)}</strong></p>
+                        <p class="wide">Name of pupil: <strong>${escapeHTML(card.student_name)}</strong> <span style="float:right">Grade: <strong>${escapeHTML(className)}</strong></span></p>
+                        <p>Pin: <strong>${escapeHTML(card.student_number || '')}</strong></p><p>No. of days absent: <strong>${Number(card.days_absent || 0)}</strong> &nbsp; Term: <strong>${term}</strong></p>
+                    </div>
+                    ${termTransition}
+                    <table class="subject-table"><thead><tr>${columns.map(column => `<th class="${column.className}">${column.label}</th>`).join('')}</tr></thead><tbody>${subjectRows}</tbody></table>
+                    <div class="descriptor-title">ASSESSMENT GRADE DESCRIPTORS</div>
+                    <table class="descriptor-table"><tbody><tr>${descriptorCells}</tr></tbody></table>
+                    <div class="comments"><strong>Class teacher General comments:</strong><div class="comment-line"></div><div class="comment-line"></div></div>
+                    <div class="headteacher-area"><strong>Headteacher Comments:</strong><div class="comment-line"></div><div class="comment-line"></div><span class="stamp">School stamp</span></div>
+                </section>`;
+            const reportBody = isGradeZero
+                ? `${competencyPage(competencyAreas[0])}${competencyPage(competencyAreas[1])}`
+                : academicPage;
+            const popup = window.open('', '_blank', 'width=1000,height=800');
+            if (!popup) {
+                showToast('Allow pop-ups to print report cards.', 'error');
+                return;
+            }
+            popup.document.write(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${schoolName} - Primary Report - ${escapeHTML(card.student_name)}</title><style>
+                @page{size:A4 portrait;margin:11mm}
+                @page competency{size:A4 landscape;margin:12mm}
+                *{box-sizing:border-box}
+                html{background:#e2e8f0}
+                body{max-width:210mm;margin:0 auto;padding:16px 0;color:#171717;background:#e2e8f0;font-family:"Times New Roman",serif;font-size:10px;line-height:1.25}
+                body.competency-report{max-width:297mm}
+                .print-toolbar{display:flex;justify-content:flex-end;width:188mm;max-width:100%;margin:0 auto 10px}
+                body.competency-report .print-toolbar{width:273mm}
+                .print-toolbar button{border:0;border-radius:4px;padding:8px 13px;background:#0b5d3b;color:#fff;font:700 12px Arial,sans-serif;cursor:pointer}
+                .page{margin:0 auto 16px;background:#fff;box-shadow:0 2px 10px rgba(15,23,42,.16);break-after:page;page-break-after:always}
+                .academic-page{width:210mm;max-width:100%;min-height:270mm;padding:5mm}
+                .school-letterhead{display:grid;grid-template-columns:250px 1fr;align-items:center;gap:14px;min-height:160px;padding-bottom:8px}
+                .school-letterhead img{width:250px;height:150px;object-fit:contain}
+                .competency-header img{width:150px;height:100px;object-fit:contain}
+                .emblem-placeholder{display:grid;place-items:center;border:1px solid #777;font-size:22px;font-weight:bold}
+                .school-letterhead .emblem-placeholder{width:230px;height:138px}
+                .competency-header .emblem-placeholder{width:140px;height:90px}
+                .school-copy{text-align:center}
+                .school-copy h1,.competency-header h1{margin:0;font-size:17px;text-transform:uppercase}
+                .school-copy p{margin:2px 0}
+                .phase-title{text-align:center;margin:8px 0 12px;font-style:italic;font-weight:bold;text-decoration:underline}
+                .learner-fields{display:grid;grid-template-columns:1fr 1fr;gap:4px 18px;font-size:11px}
+                .learner-fields p{margin:1px 0}
+                .learner-fields .wide{grid-column:1/-1}
+                .dotted{display:inline-block;min-width:145px;border-bottom:1px dotted #222}
+                .term-transition{display:flex;justify-content:space-between;margin:9px 0 11px;font-size:10px}
+                table{width:100%;border-collapse:collapse;table-layout:fixed}
+                th,td{border:1px solid #555;padding:4px 5px;vertical-align:middle}
+                .subject-table{font-size:8.5px}
+                .subject-table th{text-align:center;font-weight:bold}
+                .subject-column{width:22%;text-align:left}
+                .mark-column{text-align:center;width:8%}
+                .remarks-column{width:21%;min-width:90px}
+                .sign-column{width:8%}
+                .subject-table td{height:25px}
+                .subject-table .subject-column{font-size:9px}
+                .descriptor-title{text-align:center;margin:12px 0 0;font-weight:bold}
+                .descriptor-table{font-size:7.2px}
+                .descriptor-table td{width:20%;height:72px;vertical-align:top}
+                .comments{margin-top:13px;font-size:10px}
+                .comment-line{height:22px;border-bottom:1px dotted #444}
+                .headteacher-area{position:relative;margin-top:12px;min-height:58px}
+                .stamp{position:absolute;right:4px;bottom:0}
+                .competency-page{width:273mm;max-width:100%;page:competency;break-after:page;page-break-after:always;font-size:12px}
+                .competency-page:last-child{break-after:auto;page-break-after:auto}
+                .competency-header{display:flex;align-items:center;justify-content:space-between;gap:20px;margin-bottom:20px}
+                .competency-header h1{color:#2e6d3d;font-size:20px}
+                .competency-header p{margin:8px 0 0;color:#2e6d3d;font-size:14px;font-weight:bold}
+                .competency-details{display:flex;justify-content:space-between;margin:10px 0 14px;font-size:12px}
+                .competency-table{font-size:11px}
+                .competency-table th{background:#538ca5;color:white;text-align:left;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+                .competency-table th:nth-child(1){width:19%}
+                .competency-table th:nth-child(2){width:62%}
+                .competency-table th:nth-child(3){width:19%;text-align:center}
+                .competency-table td{height:55px}
+                .competency-table .achievement-rating{text-align:center;white-space:nowrap;font-size:14px}
+                .scale-note{margin-top:12px;font-size:10px}
+                .comment-lines{display:grid;gap:20px;margin-top:20px}
+                .comment-lines span{height:22px;border-bottom:1px dotted #333}
+                .signature-grid{display:grid;grid-template-columns:2fr 1fr;gap:20px 14px;margin-top:24px}
+                .school-stamp{text-align:right;margin-top:20px}
+                @media print{
+                    html,body{max-width:none;margin:0;padding:0;background:#fff}
+                    .print-toolbar{display:none}
+                    .page{margin:0;box-shadow:none}
+                    .academic-page,.competency-page{width:auto;max-width:none;padding:0}
+                    .academic-page{break-after:page;page-break-after:always}
+                }
+            </style></head><body class="${isGradeZero ? 'competency-report' : 'academic-report'}">
+                <div class="print-toolbar"><button type="button" onclick="window.print()">Print report card</button></div>
+                ${reportBody}
+            </body></html>`);
+            popup.document.close();
+        }
+
         function printReportCard(studentId) {
             if (!REPORT_CARD_PRINT_ROLES.includes(CURRENT_USER.roleCode)) {
                 showToast('Only principals and secretaries can print student report cards.', 'error');
@@ -9941,6 +10925,10 @@ $csrfToken = ame_csrf_token();
             }
             const card = REPORT_CARD_DATA.find(item => Number(item.student_id) === Number(studentId));
             if (!card) return;
+            if (String(card.school_category || '').toLowerCase() === 'primary school') {
+                printPrimaryReportCard(card);
+                return;
+            }
             const subjectRows = card.subjects.length ? card.subjects.map(subject => `<tr><td>${escapeHTML(subject.subject)}</td><td>${Number(subject.average).toFixed(1)}%</td><td>${escapeHTML(subject.grade)} — ${escapeHTML(subject.descriptor)}</td></tr>`).join('') : '<tr><td colspan="3">No assessments recorded</td></tr>';
             const verificationUrl = card.verification_code ? `${location.origin}/verify-report.php?code=${encodeURIComponent(card.verification_code)}` : `${location.origin}/verify-report.php?code=PENDING_APPROVAL`;
             const logoAsset = card.school_emblem;
@@ -10197,7 +11185,16 @@ $csrfToken = ame_csrf_token();
             const term = document.getElementById('class-list-term')?.value || '1';
             const classInput = document.querySelector('#class-report-form [name="class_name"]');
             const selectedClass = document.getElementById('class-list-filter')?.value;
-            const className = selectedClass && selectedClass !== 'ALL' ? selectedClass : (classInput?.value.trim() || pendingClassListImport.find(row => row.class_name)?.class_name || '');
+            const importedClasses = pendingClassListImport
+                .map(row => String(row.class_name || '').trim())
+                .filter(Boolean);
+            const uniqueImportedClasses = new Set(importedClasses.map(className => className.toLocaleLowerCase()));
+            if (uniqueImportedClasses.size > 1) {
+                status.textContent = 'Import one class at a time. Split this file so all students have the same class.';
+                status.className = 'mt-3 text-xs text-rose-700';
+                return;
+            }
+            const className = importedClasses[0] || (selectedClass && selectedClass !== 'ALL' ? selectedClass : classInput?.value.trim() || '');
             if (!className) {
                 status.textContent = 'Enter or select a class name before confirming.';
                 status.className = 'mt-3 text-xs text-rose-700';
@@ -10410,9 +11407,10 @@ $csrfToken = ame_csrf_token();
                 const classFilter = document.getElementById('class-list-filter');
                 const classes = [...new Set(roster.map(row => row.class_name).filter(Boolean))].sort();
                 if (classFilter) {
-                    const selected = classFilter.value || 'ALL';
+                    const selected = PENDING_TEACHER_CLASS_FILTER || classFilter.value || 'ALL';
                     classFilter.innerHTML = '<option value="ALL">All classes</option>' + classes.map(name => `<option value="${escapeHTML(name)}">${escapeHTML(name)}</option>`).join('');
                     if (selected !== 'ALL' && classes.includes(selected)) classFilter.value = selected;
+                    PENDING_TEACHER_CLASS_FILTER = '';
                 }
 
                 const filterValue = classFilter?.value || 'ALL';
@@ -10457,12 +11455,21 @@ $csrfToken = ame_csrf_token();
                         <td class="px-4 py-3">${escapeHTML(student.class_name)}</td>
                         <td class="px-4 py-3">${escapeHTML(student.subject || '—')}</td>
                         <td class="px-4 py-3">${escapeHTML(latestText)}</td>
-                        <td class="px-4 py-3 text-right"><button type="button" onclick="openStudentAssessment(${JSON.stringify(student.class_name)}, ${JSON.stringify(student.student_name)}, ${JSON.stringify(student.student_number || '')})" class="rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 font-semibold text-emerald-800">Enter mark</button></td>
+                        <td class="px-4 py-3 text-right"><button type="button" data-enter-mark-index="${index}" class="rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 font-semibold text-emerald-800">Enter mark</button></td>
                     </tr>
                     <tr id="${historyRowId}" class="hidden bg-slate-50">
                         <td colspan="5" class="px-4 py-3"><div id="${historyPanelId}" role="region" aria-label="Assessment history for ${escapeHTML(student.student_name)}" class="rounded-lg"></div></td>
                     </tr>`;
                 }).join('') : '<tr><td colspan="5" class="px-4 py-4 text-slate-500">No students saved for this term and year.</td></tr>';
+                body.querySelectorAll('[data-enter-mark-index]').forEach(button => {
+                    const student = uniqueRoster[Number(button.dataset.enterMarkIndex)];
+                    if (!student) return;
+                    button.addEventListener('click', () => openStudentAssessment(
+                        student.class_name,
+                        student.student_name,
+                        student.student_number || ''
+                    ));
+                });
             } catch (error) {
                 body.innerHTML = `<tr><td colspan="5" class="px-4 py-4 text-rose-700">${escapeHTML(error.message)}</td></tr>`;
             }
@@ -10556,7 +11563,7 @@ $csrfToken = ame_csrf_token();
                     if (!databaseSchool) throw new Error('The selected school could not be matched to its school record.');
                     params.set('school_id', String(databaseSchool.id));
                 }
-                if (typeof ACTIVE_TEACHER_SUBJECT === 'string' && ACTIVE_TEACHER_SUBJECT) params.set('subject', ACTIVE_TEACHER_SUBJECT);
+                if (currentRole !== 'teacher' && typeof ACTIVE_TEACHER_SUBJECT === 'string' && ACTIVE_TEACHER_SUBJECT) params.set('subject', ACTIVE_TEACHER_SUBJECT);
                 const response = await fetch(appUrl(`api/early-warnings.php?${params}`));
                 const result = await response.json();
                 if (!response.ok || !result.success) throw new Error(result.message || 'Early-warning data could not be loaded.');

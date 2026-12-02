@@ -5,6 +5,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../includes/bootstrap.php';
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/action-reminders.php';
+require_once __DIR__ . '/../includes/guardian-message-access.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, private');
@@ -171,9 +172,15 @@ if (in_array('term_reports', $sections, true)) {
 
 if (in_array('guardian_messages', $sections, true)) {
     $scope = ame_action_reminder_school_scope('m', $schoolId);
+    $teacherMessageScope = '';
+    $messageParams = $scope['params'];
+    if ($user['role_code'] === 'TEACHER') {
+        $teacherMessageScope = ame_guardian_message_teacher_scope_sql();
+        $messageParams['teacher_staff_id'] = $teacherStaffId;
+    }
     $countStmt = $pdo->prepare("SELECT COUNT(*) FROM guardian_messages m
-        WHERE m.status = 'open'" . $scope['sql']);
-    $countStmt->execute($scope['params']);
+        WHERE m.status = 'open'" . $scope['sql'] . $teacherMessageScope);
+    $countStmt->execute($messageParams);
     $counts['guardian_messages'] = (int) $countStmt->fetchColumn();
     if ($counts['guardian_messages'] > 0) {
         $isReadOnly = $user['role_code'] === 'SYSTEM_ADMIN';

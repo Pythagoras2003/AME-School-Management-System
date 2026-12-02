@@ -38,9 +38,9 @@ expectSame(
     'Secretary should receive staff meeting notifications'
 );
 expectSame(
-    ['issues', 'support', 'meetings'],
+    ['issues', 'support', 'guardian_messages', 'meetings'],
     ame_action_reminder_sections_for_role('TEACHER'),
-    'Teacher should receive staff meeting notifications'
+    'Teachers should receive parent message and staff meeting reminders'
 );
 expectSame(['issues'], ame_action_reminder_sections_for_role('BURSAR'), 'Bursar should only receive issue reminders');
 expectSame(null, ame_action_reminder_sections_for_role('GUARDIAN'), 'Guardian should not receive staff reminders');
